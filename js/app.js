@@ -32,7 +32,7 @@ const POLL_MS=8000,HB_MS=6000;
 let mode="archive",notes=[],current=null,apiOnline=false,offlineToast=false,onlineToast=false,liveTimer=null;
 let marks=[];
 const votes={},reports=new Set();
-const pos={lat:48.8566,lng:2.3522},composerPos={lat:48.8566,lng:2.3522};
+const pos={lat:46.8065,lng:7.1619},composerPos={lat:46.8065,lng:7.1619};
 const geo={capturedAt:null,accuracy:null};
 let geoMode="gps",userMarker=null,pinMarker=null,pinChosen=false;
 const clip={mic:null,rec:null,chunks:[],blob:null,mime:"",on:false};
@@ -67,8 +67,7 @@ const score=(n)=>n.likes-n.downvotes-n.reports*2;
 const status=(n)=>n.reports>=4||score(n)<=-10?{t:"Contenu sous revue",c:"critical"}:n.reports>=2||score(n)<20?{t:"Visibilite reduite",c:"warning"}:{t:"Contenu normal",c:"ok"};
 const ftime=(s)=>{const v=Math.max(0,Math.round(+s||0));return`${Math.floor(v/60)}:${String(v%60).padStart(2,"0")}`;};
 
-const map=L.map("map",{zoomControl:false,attributionControl:false}).setView([pos.lat,pos.lng],16);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",{maxZoom:20}).addTo(map);
+const map=createStreetMap([pos.lat,pos.lng]);
 const layer=L.layerGroup().addTo(map);
 const userIcon=L.divIcon({className:"user-marker",html:'<div style="width:14px;height:14px;background:#3742fa;border:2px solid #fff;border-radius:50%;box-shadow:0 0 10px #3742fa"></div>',iconSize:[14,14]});
 const pinIcon=L.divIcon({className:"user-marker",html:'<div style="width:16px;height:16px;background:#ff4757;border:2px solid #fff;border-radius:50%;box-shadow:0 0 14px #ff4757"></div>',iconSize:[16,16]});
@@ -80,9 +79,14 @@ const setPin=(lat,lng,centerMap=false)=>{composerPos.lat=lat;composerPos.lng=lng
 const clearPin=()=>{if(pinMarker){pinMarker.remove();pinMarker=null;}pinChosen=false;};
 const geoMsg=(err)=>{if(!err)return"Position GPS indisponible";if(err.code===1)return"Autorisez la geolocalisation pour publier.";if(err.code===2)return"Position GPS indisponible (signal).";if(err.code===3)return"Position GPS timeout.";return"Position GPS indisponible";};
 async function captureGps({setView=false}={}){if(!navigator.geolocation){throw new Error("Geolocalisation non supportee");}const p=await new Promise((resolve,reject)=>{navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:12000,maximumAge:0});});const lat=p.coords.latitude,lng=p.coords.longitude,acc=p.coords.accuracy,ts=p.timestamp||Date.now();setGeo(lat,lng,acc,ts);if(setView)map.setView([lat,lng],16);return{lat,lng,acc,ts};}
-map.locate({setView:true,maxZoom:16});
-map.on("locationfound",(ev)=>{setGeo(ev.latlng.lat,ev.latlng.lng,ev.accuracy,Date.now());renderUser();if(!pinChosen)setPin(ev.latlng.lat,ev.latlng.lng,false);$("location-name").textContent="Votre position";});
-map.on("locationerror",()=>{const c=map.getCenter();$("location-name").textContent="Paris centre";zone(c.lat,c.lng);if(!pinChosen)setPin(c.lat,c.lng,false);compPos();});
+$("geo-home").onclick=async()=>{
+  try{
+    await captureGps({setView:true});
+    renderUser();
+    $("location-name").textContent="Votre position";
+  }catch{toast("GPS indisponible. Déplace la carte manuellement.")}
+};
+map.on("dragstart",()=>{$("location-name").textContent="Exploration"});
 map.on("click",(ev)=>{if(geoMode!=="pin")return;setPin(ev.latlng.lat,ev.latlng.lng,false);toast("Pin place sur la carte","success");});
 map.on("moveend",()=>{const c=map.getCenter();zone(c.lat,c.lng);refresh();});
 
@@ -315,7 +319,7 @@ if(!apiCandidates.length){
   $("composer-start-live").hidden=true;
   $("composer-stop-live").hidden=true;
   $("record-btn").querySelector(".record-text").textContent="Enregistrer";
-}compPos();zone(pos.lat,pos.lng);stats();void load(false);setInterval(()=>void load(true),POLL_MS);setTimeout(()=>toast("Cliquez sur une bulle pour ecouter","info"),700);
+}compPos();zone(pos.lat,pos.lng);stats();void load(false);setInterval(()=>void load(true),POLL_MS);
 window.addEventListener("beforeunload",()=>{stopLiveRefresh();if(live.id)void stopLive(true);freeClip();});
 
 const mapFocus=document.getElementById("map-focus");
@@ -326,6 +330,7 @@ function expandMap(){
   requestAnimationFrame(()=>map.invalidateSize());
 }
 mapFocus.addEventListener("click",expandMap);
+document.querySelector('a[href="#map"]')?.addEventListener("click",ev=>{ev.preventDefault();if(mapFocus.getAttribute("aria-pressed")!=="true")expandMap();mapFocus.focus({preventScroll:true});});
 document.addEventListener("keydown",event=>{
   if(event.key!=="Escape") return;
   if(!cModal.classList.contains("hidden")) cClose.click();

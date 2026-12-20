@@ -26,7 +26,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
 
     <!-- Styles -->
-    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+    <link rel="stylesheet" href="css/style.css?v=map5">
 </head>
 
 <body>
@@ -154,7 +155,7 @@
                     <div class="app-header">
                         <div class="location-badge">
                             <span class="location-icon">📍</span>
-                            <span id="location-name">Chargement...</span>
+                            <span id="location-name">Fribourg</span>
                         </div>
                         <div class="h3-badge" id="h3-cell">Zone: --</div>
                     </div>
@@ -168,7 +169,13 @@
                     </div>
 
                     <!-- Interactive Map Container -->
-                    <div id="map"></div>
+                    <div id="map" aria-label="Carte des notes audio"></div>
+                    <div class="map-tools">
+                        <button type="button" id="zoom-in" aria-label="Zoom avant">+</button>
+                        <button type="button" id="zoom-out" aria-label="Zoom arrière">−</button>
+                        <button type="button" id="geo-home" aria-label="Me localiser">GPS</button>
+                    </div>
+                    <div id="map-status" role="status" hidden>Carte simplifiée · sans rues <button id="retry-map">Réessayer</button></div>
 
                     <!-- Recording Button -->
                     <button class="record-btn" id="record-btn">
@@ -281,18 +288,14 @@
         </div>
     </footer>
 
-    <!-- Leaflet CSS & JS -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-
+    <script src="vendor/leaflet/leaflet.js"></script>
+    <script src="js/geography.js?v=map5"></script>
     <!-- App Logic -->
     <script>
         // Origine de production à renseigner après validation du certificat et de /api/health.
         window.VOCAL_WALLS_API_BASE = "";
     </script>
-    <script src="js/app.js?v=live3"></script>
+    <script src="js/app.js?v=map5"></script>
 </body>
 
 </html>

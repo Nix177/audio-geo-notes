@@ -1159,3 +1159,25 @@ body:has(.map-focus) .modal{z-index:2200}
 .mockup [hidden],#composer-modal [hidden]{display:none!important}
 #pin-private{min-height:44px;width:100%}
 #network-hint,#local-listen p{font-size:14px;line-height:1.45;color:#dce5f6}
+.mockup-container{perspective:none;margin-top:2rem}
+.mockup,.mockup:hover{transform:none;width:min(100%,880px);border-radius:24px}
+.mockup::before,.audio-badge{display:none}
+#map{background:#163244}
+#map .leaflet-control-attribution{font-size:10px;padding:2px 6px;color:#142738;background:#ffffffe8}
+#map .leaflet-control-attribution a{color:#00588b}
+.app-header{padding:12px 14px 30px;background:linear-gradient(#071321ed,#071321ad,transparent)}
+.h3-badge{opacity:1}
+.mode-control{top:70px;left:10px}
+.map-tools{position:absolute;right:10px;top:70px;display:grid;gap:5px;z-index:50}
+.map-tools button,#retry-map{background:#0c1828ed;color:white;font-weight:bold;border:1px solid #ffffff60;border-radius:14px;min-height:44px;min-width:44px;cursor:pointer}
+.map-tools button:not(:last-child){font-size:23px}
+#map-status{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);background:#091321e8;border-radius:12px;font-size:12px;padding:3px 4px 3px 9px;white-space:nowrap;z-index:60}
+#retry-map{margin-left:4px;border-radius:10px;min-height:38px}
+.record-btn{bottom:38px}
+.mockup:has(#map-status:not([hidden])) .record-btn{bottom:77px}
+.vw-city,.vw-coord{font:bold 13px system-ui;color:white;text-shadow:0 1px 3px #000;white-space:nowrap}
+.vw-coord{font:11px monospace;color:#d9ede8}
+@media(max-height:480px) and (orientation:landscape){
+.map-focus .mode-control{top:8px;left:auto;right:10px}
+.map-focus .record-btn{left:12px;transform:none;bottom:30px!important}
+}
