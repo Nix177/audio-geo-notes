@@ -1,302 +1,176 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fr">
-
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vocal Walls - L'Empreinte Sonore Locale</title>
-
-    <!-- SEO & Social -->
-    <meta name="description"
-        content="Réalité augmentée sonore pour une ville plus humaine. Découvrez des pèlerinages numériques invisibles à l'œil nu.">
-    <meta property="og:title" content="Vocal Walls - L'Empreinte Sonore Locale">
-    <meta property="og:description" content="Réalité augmentée sonore pour une ville plus humaine.">
-    <meta property="og:image" content="assets/icon.png">
-    <meta property="og:type" content="website">
-    <meta name="twitter:card" content="summary_large_image">
-
-    <!-- App Metadata -->
-    <link rel="icon" type="image/png" href="assets/icon.png">
-    <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#ff4757">
-
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
-
-    <!-- Styles -->
-    <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-    <link rel="stylesheet" href="css/style.css?v=map5">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Vocal Walls · La carte sonore</title>
+  <meta name="description" content="Explore les sons d’une ville, enregistre une capsule ou lance un direct sur la carte.">
+  <meta name="theme-color" content="#fcfbf7">
+  <link rel="icon" href="assets/mark.svg">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/style.css?v=studio2">
+  <script defer src="vendor/leaflet/leaflet.js"></script>
+  <script defer src="config.js?v=studio2"></script>
+  <script defer src="js/geography.js?v=studio2"></script>
+  <script defer src="js/map.js?v=studio2"></script>
+  <script defer src="js/app.js?v=studio2"></script>
+  <script defer src="js/studio.js?v=studio2"></script>
 </head>
-
 <body>
-    <!-- Toast Container -->
-    <div id="toast-container"></div>
-
-    <!-- Audio Player Modal -->
-    <div id="audio-modal" class="modal hidden">
-        <div class="modal-content">
-            <button class="modal-close" id="modal-close">&times;</button>
-            <div class="modal-header">
-                <div class="modal-icon" id="modal-icon">🎵</div>
-                <div>
-                    <h3 id="modal-title">Jazz Underground</h3>
-                    <div style="display: flex; gap: 8px; align-items: center;">
-                        <p id="modal-author" style="margin: 0;">Par @artiste_anonyme</p>
-                        <span id="modal-category" class="category-tag">🏛️ Patrimoine</span>
-                        <span id="modal-live" class="live-tag hidden">🔴 LIVE</span>
-                    </div>
-                </div>
-            </div>
-            <div class="waveform-container">
-                <canvas id="waveform" width="280" height="60"></canvas>
-                <div class="waveform-progress" id="waveform-progress"></div>
-            </div>
-            <p class="modal-description" id="modal-description">Description en cours de chargement...</p>
-            <audio id="modal-audio" class="modal-audio" controls preload="none"></audio>
-            <p id="modal-audio-empty" class="modal-audio-empty hidden">Aucun son disponible pour cette note.</p>
-            <div class="modal-controls">
-                <span id="modal-time">0:00 / 2:30</span>
-                <div class="modal-stats">
-                    <span>❤️ <span id="modal-likes">42</span></span>
-                    <span>👁️ <span id="modal-plays">128</span></span>
-                </div>
-            </div>
-            <div class="modal-moderation">
-                <span>Score visible: <strong id="modal-score">0</strong></span>
-                <span>Downvotes visibles: <strong id="modal-downvotes">0</strong></span>
-                <span>Reports: <strong id="modal-reports">0</strong></span>
-            </div>
-            <p class="moderation-status" id="modal-status">Contenu normal</p>
-            <div class="modal-actions">
-                <button class="btn-like" id="btn-like">Like</button>
-                <button class="btn-dislike" id="btn-dislike">Downvote</button>
-                <button class="btn-share" id="btn-share">Partager</button>
-            </div>
-            <button class="btn-report" id="btn-report">Reporter ce contenu</button>
-        </div>
+  <main aria-label="Carte sonore">
+    <div id="map" aria-label="Carte des sons"></div>
+    <div id="map-status" role="status" hidden>
+      <span>Plan simplifié</span>
+      <button id="retry-map" aria-label="Recharger le fond de carte" data-icon="refresh">Réessayer</button>
     </div>
-
-    <!-- Composer Modal -->
-    <div id="composer-modal" class="modal hidden">
-        <div class="modal-content composer-content">
-            <button class="modal-close" id="composer-close">&times;</button>
-            <h3>Publier un son géolocalisé</h3>
-            <p class="composer-subtitle">Créez une capsule audio communautaire ou démarrez un live.</p>
-
-            <label class="composer-label" for="composer-title">Titre</label>
-            <input id="composer-title" class="composer-input" type="text" maxlength="80"
-                placeholder="Ex: Histoire de la place">
-
-            <label class="composer-label" for="composer-description">Description</label>
-            <textarea id="composer-description" class="composer-textarea" maxlength="220"
-                placeholder="Décrivez ce que les autres vont entendre..."></textarea>
-
-            <label class="composer-label" for="composer-author">Auteur</label>
-            <input id="composer-author" class="composer-input" type="text" maxlength="50" value="Web User">
-
-            <div class="composer-geo-mode">
-                <button id="composer-geo-gps" class="composer-small-btn" type="button">Mode GPS</button>
-                <button id="composer-geo-pin" class="composer-small-btn active" type="button">Mode pin carte</button>
-            </div>
-
-            <div class="composer-location">
-                <span id="composer-location-text">Position: 48.8566, 2.3522</span>
-                <button id="composer-use-map" class="composer-small-btn" type="button">Poser pin au centre</button>
-            </div>
-            <p class="composer-location-hint" id="composer-location-hint">Cliquez sur la carte pour placer votre pin.</p>
-
-            <div class="composer-record-row">
-                <button id="composer-record-toggle" class="composer-btn">Démarrer enregistrement</button>
-                <span id="composer-record-status">Aucun son enregistré</span>
-            </div>
-
-            <div id="local-listen" hidden>
-                <p>Écoute privée · Téléchargez le son pour le garder après avoir quitté la page.</p>
-                <audio controls id="clip-preview" style="display:block;width:100%;margin:8px 0"></audio>
-                <a id="clip-download" style="display:inline-block;padding:12px 0;color:#9ddcff">Télécharger mon enregistrement</a>
-                <button id="pin-private" type="button" class="composer-btn">Épingler dans cet onglet</button>
-                <p>La capsule privée disparaît au rechargement.</p>
-            </div>
-            <p id="network-hint" hidden>Le serveur de publication est indisponible. L’écoute et le téléchargement restent possibles ici.</p>
-            <div class="composer-actions">
-                <button id="composer-publish" class="composer-btn primary">Publier capsule</button>
-                <button id="composer-start-live" class="composer-btn live">Diffuser en public</button>
-                <button id="composer-stop-live" class="composer-btn stop" disabled>Arrêter le direct</button>
-            </div>
+    <section id="explorer" class="surface" aria-label="Explorer les sons">
+      <header>
+        <img src="assets/mark.svg" alt="" width="40" height="40">
+        <h1>Vocal Walls</h1>
+        <button id="collapse" class="icon" aria-label="Réduire la liste" aria-expanded="true" aria-controls="collection" data-icon="fold"></button>
+      </header>
+      <div id="collection">
+        <div class="heading">
+          <h2 id="list-title">Sur la carte</h2>
+          <span id="count"></span>
+          <button id="cluster-close" hidden>Tout voir</button>
         </div>
+        <div id="context"></div>
+        <div id="results" role="list" aria-label="Sons visibles"></div>
+        <div id="empty" hidden>
+          <span data-icon="radio"></span><strong>Pas de son dans cette zone</strong>
+          <button id="discover" class="plain">Explorer les extraits à Paris</button>
+        </div>
+        <div class="foot">
+          <button id="status" aria-label="État de la connexion">Connexion…</button>
+          <button id="refresh" class="icon" data-icon="refresh" aria-label="Actualiser la carte"></button>
+        </div>
+      </div>
+    </section>
+    <div id="actions">
+      <button id="live-filter" class="surface" aria-pressed="false" hidden><i></i>Live</button>
+      <button id="center" class="surface" data-icon="target" aria-label="Centrer sur ma position">Centrer</button>
+      <button id="menu-toggle" class="surface icon" data-icon="menu" aria-label="Menu" aria-controls="menu" aria-expanded="false"></button>
     </div>
+    <nav id="menu" class="surface" aria-label="Options" hidden>
+      <button id="refresh-menu" data-icon="refresh">Actualiser la carte</button>
+      <button id="example-toggle" data-icon="headphones">Extraits à Paris</button>
+      <button id="fribourg" data-icon="pin">Aller à Fribourg</button>
+      <button id="project" data-icon="radio">Le projet Vocal Walls</button>
+      <button id="help" data-icon="info">Aide et confidentialité</button>
+    </nav>
+    <div id="toast" class="surface" role="status" hidden></div>
+    <button id="mobile-list" class="surface" data-icon="list" aria-controls="collection" aria-expanded="false">Sons</button>
+    <div id="zoom" class="surface">
+      <button id="zoom-in" class="icon" data-icon="add" aria-label="Zoom avant"></button>
+      <button id="zoom-out" class="icon" data-icon="minus" aria-label="Zoom arrière"></button>
+    </div>
+    <div id="new">
+      <div id="choices" hidden>
+        <button id="new-audio" data-icon="mic">Audio</button>
+        <button id="new-live" data-icon="radio">Live</button>
+      </div>
+      <button id="record-btn" class="icon" data-icon="add" aria-label="Créer un son" aria-expanded="false" aria-controls="choices"></button>
+    </div>
+    <aside id="broadcast" class="surface" hidden>
+      <i></i><strong id="on-air">En direct</strong>
+      <button id="stop-live" class="danger" data-icon="stop">Arrêter</button>
+    </aside>
 
-    <header>
-        <div class="container">
-            <nav>
-                <div class="logo">Vocal Walls</div>
-                <div class="nav-links">
-                    <a href="#features">Vision</a>
-                    <a href="#stats">Impact</a>
-                </div>
-            </nav>
+    <section id="player" class="surface" hidden aria-label="Lecteur">
+      <button id="player-close" class="icon" aria-label="Fermer le lecteur" data-icon="close"></button>
+      <div id="player-head">
+        <div class="cover" id="art"></div>
+        <div class="identity"><small id="credit"></small><h2 id="track"></h2></div>
+      </div>
+      <audio id="audio" preload="metadata"></audio>
+      <div id="transport">
+        <button id="play" class="icon" data-icon="play" aria-label="Écouter"></button>
+        <div id="timeline">
+          <div id="wave" aria-hidden="true"></div>
+          <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position dans le son">
         </div>
-    </header>
-
-    <section class="hero">
-        <div class="container">
-            <h1>VOCAL WALLS</h1>
-            <p class="tagline">L'Empreinte Sonore Locale</p>
-            <p class="subtitle">
-                Réalité augmentée sonore pour une ville plus humaine.<br>
-                Découvrez des pèlerinages numériques invisibles à l'œil nu.
-            </p>
-            <a href="#map" class="btn">🎧 Explorer la Carte</a>
-
-            <div class="mockup-container">
-                <div class="mockup">
-                    <div class="app-header">
-                        <div class="location-badge">
-                            <span class="location-icon">📍</span>
-                            <span id="location-name">Fribourg</span>
-                        </div>
-                        <div class="h3-badge" id="h3-cell">Zone: --</div>
-                    </div>
-
-                    <!-- Mode Toggle -->
-                    <div class="mode-control">
-                        <button class="mode-btn" id="map-focus" aria-pressed="false">Agrandir</button>
-                        <button id="mode-toggle" class="mode-btn">
-                            <span id="mode-label">📚 Archive</span>
-                        </button>
-                    </div>
-
-                    <!-- Interactive Map Container -->
-                    <div id="map" aria-label="Carte des notes audio"></div>
-                    <div class="map-tools">
-                        <button type="button" id="zoom-in" aria-label="Zoom avant">+</button>
-                        <button type="button" id="zoom-out" aria-label="Zoom arrière">−</button>
-                        <button type="button" id="geo-home" aria-label="Me localiser">GPS</button>
-                    </div>
-                    <div id="map-status" role="status" hidden>Carte simplifiée · sans rues <button id="retry-map">Réessayer</button></div>
-
-                    <!-- Recording Button -->
-                    <button class="record-btn" id="record-btn">
-                        <span class="record-icon">🎙️</span>
-                        <span class="record-text">Publier</span>
-                    </button>
-
-                    <div class="audio-badge">
-                        <span class="audio-wave">
-                            <span></span><span></span><span></span><span></span>
-                        </span>
-                        Audio 3D Actif
-                    </div>
-                </div>
-            </div>
-        </div>
+        <time id="elapsed">0:00</time>
+      </div>
+      <p id="track-info"></p>
+      <div id="social">
+        <a id="private-download" download hidden>Télécharger mon son</a>
+        <button id="like" class="icon" data-icon="up" aria-label="J’aime" aria-pressed="false"></button>
+        <span id="likes"></span>
+        <button id="dislike" class="icon" data-icon="down" aria-label="Je n’aime pas" aria-pressed="false"></button>
+        <button id="share" class="icon" data-icon="share" aria-label="Copier le lien"></button>
+        <button id="report" class="icon" data-icon="flag" aria-label="Signaler"></button>
+        <button id="delete" class="icon" data-icon="trash" aria-label="Supprimer mon son"></button>
+      </div>
     </section>
+    <div id="choose-pin" class="surface" hidden>
+      <span>Choisis le lieu du live sur la carte.</span>
+      <button id="pin-done" class="dark">Valider</button>
+      <button id="pin-cancel" class="icon" data-icon="close" aria-label="Annuler"></button>
+    </div>
+  </main>
 
-    <section class="features" id="features">
-        <div class="container">
-            <h2>Technologies & Vision</h2>
-
-            <div class="cards-grid">
-                <!-- Tech Cards -->
-                <div class="card">
-                    <code>H3Indexer.js</code>
-                    <h3>🔷 Grille H3 (Uber)</h3>
-                    <p>Géofencing ultra-précis par hexagones. Économie de batterie maximale grâce à la détection de zone
-                        intelligente.</p>
-                </div>
-                <div class="card">
-                    <code>SpatialAudioEngine.ts</code>
-                    <h3>🔊 Audio Spatial 3D</h3>
-                    <p>SDK Agora intégré. Le son suit vos mouvements. Tournez la tête, le son se déplace. Immersion
-                        totale.</p>
-                </div>
-                <div class="card">
-                    <code>DecayService.py</code>
-                    <h3>⏳ Entropie Numérique</h3>
-                    <p>Les bulles sans engagement disparaissent. Seul le contenu pertinent survit à l'épreuve du temps.
-                    </p>
-                </div>
-            </div>
-
-            <!-- Concept Cards -->
-            <div class="concept-cards">
-                <div class="concept-card viral">
-                    <div class="concept-icon">🚀</div>
-                    <h3>Viralité Contextuelle</h3>
-                    <p>Le "Street Marketing" sonore. Il faut <strong>être sur place</strong> pour entendre. Créez des
-                        pèlerinages numériques.</p>
-                </div>
-                <div class="concept-card premium">
-                    <div class="concept-icon">💎</div>
-                    <h3>Modèle Premium</h3>
-                    <p>Audio-guides immersifs pour offices de tourisme. Monétisation de parcours culturels exclusifs.
-                    </p>
-                </div>
-            </div>
-        </div>
+  <dialog id="studio" aria-labelledby="studio-heading">
+    <button id="studio-close" class="icon exit" data-icon="close" aria-label="Fermer"></button>
+    <small id="studio-mode"></small>
+    <h2 id="studio-heading">Nouvel audio</h2>
+    <p id="scope"></p>
+    <section id="capture">
+      <button id="record" class="danger" data-icon="mic">Enregistrer</button>
+      <span id="record-time" role="status">0:00</span>
+      <div id="preview" hidden>
+        <audio id="take" controls></audio>
+        <a id="download" download>Télécharger</a>
+        <button id="pin-private">Épingler en privé</button>
+      </div>
     </section>
-
-    <section class="stats" id="stats">
-        <div class="container">
-            <h2>Impact Potentiel</h2>
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-number" data-target="50000">0</div>
-                    <div class="stat-label">Utilisateurs Potentiels</div>
-                    <div class="stat-sub">en 6 mois post-lancement</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-number" data-target="1200">0</div>
-                    <div class="stat-label">Bulles Sonores</div>
-                    <div class="stat-sub">créées par jour (projection)</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-number" data-target="85">0</div>
-                    <div class="stat-label">% Rétention</div>
-                    <div class="stat-sub">taux de réengagement</div>
-                </div>
-            </div>
-        </div>
+    <label for="title">Titre</label>
+    <input id="title" maxlength="80" placeholder="Ce que tu entends…" autocomplete="off">
+    <label for="author">Pseudo <span>facultatif</span></label>
+    <input id="author" maxlength="50" placeholder="Anonyme" autocomplete="off">
+    <label for="description">Description <span>facultatif</span></label>
+    <textarea id="description" maxlength="220" rows="2"></textarea>
+    <div id="position">
+      <button id="gps" data-icon="target" aria-pressed="true">Position GPS</button>
+      <button id="pin" data-icon="pin" aria-pressed="false">Lieu au choix</button>
+    </div>
+    <p id="accuracy"></p>
+    <p id="studio-error" role="alert"></p>
+    <button id="publish" class="danger">Publier</button>
+  </dialog>
+  <dialog id="about" aria-labelledby="about-title">
+    <button class="icon exit" aria-label="Fermer" data-icon="close"></button>
+    <h2 id="about-title">Écouter la carte</h2>
+    <p>Les haut-parleurs bleus sont des sons, les rouges des directs. Un nombre regroupe plusieurs enregistrements. Ouvre le groupe pour choisir un son sans perdre sa position.</p>
+    <p>Le bouton rouge ouvre l’enregistrement. Lorsque le serveur est disponible, tu peux publier avec ta position GPS ou lancer un direct au lieu de ton choix. Arrête le direct depuis la carte.</p>
+    <p>Une épingle privée reste dans cet onglet jusqu’au rechargement. Télécharge ton enregistrement pour le conserver. Votes et suppression des publications sont liés à ce navigateur.</p>
+    <p>Les extraits sont des compositions de démonstration situées à Paris. La carte demande à OpenStreetMap, puis à CARTO si nécessaire, les tuiles de la zone affichée. En cas de panne, le plan simplifié donne des repères approximatifs.</p>
+    <p id="connection"></p>
+    <button id="retry" class="dark">Vérifier la connexion</button>
+  </dialog>
+  <dialog id="presentation" aria-labelledby="project-title">
+    <form method="dialog"><button class="icon exit" aria-label="Fermer la présentation" data-icon="close"></button></form>
+    <img src="assets/mark.svg" alt="" width="40" height="40">
+    <h2 id="project-title">Vocal Walls</h2>
+    <p>Que raconterait une ville si on pouvait l’écouter, rue par rue&nbsp;?</p>
+    <section id="features">
+      <h3>Un lieu, plusieurs voix</h3>
+      <p>Sur le pont Louis-Philippe, deux morceaux occupent le même point. Ouvre le cercle «&nbsp;2&nbsp;» pour passer des pulsations du jour au rythme de minuit. Les six morceaux de cette promenade sont des compositions originales.</p>
+      <button class="dark" id="walk" data-icon="headphones">Écouter la promenade</button>
     </section>
-
-    <section class="cta">
-        <div class="container">
-            <h2>Prêt à Investir ?</h2>
-            <p>Rejoignez l'aventure Vocal Walls et participez à la révolution de l'audio géolocalisé.</p>
-            <a href="mailto:contact@vocalwalls.io" class="btn btn-large">📩 Nous Contacter</a>
-        </div>
+    <section id="stats">
+      <h3>Des parcours à partager</h3>
+      <p>Un habitant pourrait raconter son quartier, une classe composer une balade et un musée faire entendre les archives d’une rue. Chaque contribution aurait un lieu et son propre lien d’écoute.</p>
+      <p id="project-mode"></p>
     </section>
-
-    <footer>
-        <div class="container">
-            <div class="footer-content">
-                <div class="footer-brand">
-                    <div class="logo">Vocal Walls</div>
-                    <p>L'Empreinte Sonore Locale</p>
-                </div>
-                <div class="footer-links">
-                    <a href="#">Manifesto</a>
-                    <a href="#">Tech Stack</a>
-                    <a href="#">Presse</a>
-                </div>
-            </div>
-            <div class="footer-bottom">
-                <p>&copy; 2026 Vocal Walls. Tous droits réservés.</p>
-            </div>
-        </div>
-    </footer>
-
-    <script src="vendor/leaflet/leaflet.js"></script>
-    <script src="js/geography.js?v=map5"></script>
-    <!-- App Logic -->
-    <script>
-        // Origine de production à renseigner après validation du certificat et de /api/health.
-        window.VOCAL_WALLS_API_BASE = "";
-    </script>
-    <script src="js/app.js?v=map5"></script>
+    <button id="project-back" class="plain">Revenir à la carte</button>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="confirm-label">
+    <h2 id="confirm-label"></h2>
+    <form method="dialog"><button value="cancel" autofocus>Annuler</button><button id="accept" value="yes" class="danger"></button></form>
+  </dialog>
+  <noscript>Active JavaScript pour explorer la carte sonore.</noscript>
 </body>
-
 </html>
 

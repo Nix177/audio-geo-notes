@@ -1,0 +1,13 @@
+# Publish only web content through GitHub Pages.
+exclude:
+  - backend
+  - mobile
+  - deploy
+  - tests
+  - node_modules
+  - App.js
+  - eas.json
+  - "*.cmd"
+  - "*.md"
+  - livraison
+  - output

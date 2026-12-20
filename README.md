@@ -1,8 +1,18 @@
 ﻿# Vocal Walls - Audio Geo Notes
 
-Plateforme full-stack pour capsules audio geolocalisees et live communautaires.
+Carte sonore avec lecture, enregistrement et partage de sons géolocalisés.
 
-## Ce que la demo permet
+[Explorer la carte](https://nix177.github.io/audio-geo-notes/) · [Écouter le premier morceau](https://nix177.github.io/audio-geo-notes/#note=demo_quais)
+
+Le site statique permet d'écouter six compositions, de placer une épingle privée
+et de télécharger un enregistrement. Le serveur local permet aussi de tester
+les publications, les votes et les directs. Le fichier config.js reste vide
+de toute adresse de production jusqu'à la vérification du service HTTPS.
+
+Version web et API actuelle : [lancement local, tests et fonctionnement](LIRE-MOI.md)
+et [raccordement HTTPS](DEPLOYMENT.md).
+
+## Avec le serveur connecté
 - Poster un son geolocalise avec **titre + description + audio**.
 - Voir la note sur carte/web et dans l'app mobile.
 - Ecouter depuis web et mobile.
@@ -14,7 +24,7 @@ Plateforme full-stack pour capsules audio geolocalisees et live communautaires.
 - `backend/`: API REST + uploads audio
 - `mobile/`: app React Native Android (Expo)
 
-## 1) Backend (obligatoire)
+## 1) Backend (pour publier et diffuser)
 ```bash
 cd backend
 npm install
@@ -34,16 +44,16 @@ Endpoints cle:
 - `POST /api/streams/:id/heartbeat`
 - `POST /api/streams/:id/stop`
 
-## 2) Site web
-Servir la racine en HTTP (pas `file://`):
+## 2) Site web avec serveur de test isolé
+Depuis la racine, après installation des dépendances du backend :
 
 ```bash
-python -m http.server 8080
+npm run preview --prefix backend
 ```
 
-Ouvrir ensuite: `http://localhost:8080`
+Ouvrir ensuite: `http://127.0.0.1:4173`
 
-Le web utilise `window.VOCAL_WALLS_API_BASE` (defaut `http://localhost:4000`).
+Le site statique utilise `window.VOCAL_WALLS_API_BASE` dans config.js (vide = mode privé).
 
 ## 3) Mobile Android (Expo)
 ```bash

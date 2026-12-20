@@ -4,13 +4,13 @@
     "description": "L'Empreinte Sonore Locale. Réalité augmentée sonore pour une ville plus humaine.",
     "start_url": "./index.html",
     "display": "standalone",
-    "background_color": "#1a1a1a",
-    "theme_color": "#ff4757",
+    "background_color": "#171b26",
+    "theme_color": "#fcfbf7",
     "icons": [
         {
-            "src": "assets/icon.png",
-            "sizes": "192x192",
-            "type": "image/png"
+            "src": "assets/mark.svg",
+            "sizes": "any",
+            "type": "image/svg+xml"
         },
         {
             "src": "assets/icon.png",

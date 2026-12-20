@@ -38,7 +38,7 @@ function normalizeNote(note, index) {
     icon: toStringOrDefault(note.icon, "AUDIO"),
     type: toStringOrDefault(note.type, isLive ? "live" : "story"),
     author: toStringOrDefault(note.author, "Anonyme"),
-    duration: clampInteger(toSafeNumber(note.duration, 120), 5),
+    duration: clampInteger(toSafeNumber(note.duration, 120), 1),
     baseHealth: clampInteger(toSafeNumber(note.baseHealth, 80), 0),
     isLive,
     isStream,
@@ -55,6 +55,11 @@ function normalizeNote(note, index) {
     audioPath: typeof note.audioPath === "string" && note.audioPath ? note.audioPath : null,
     audioMime: typeof note.audioMime === "string" && note.audioMime ? note.audioMime : null,
     creatorKey: typeof note.creatorKey === "string" && note.creatorKey ? note.creatorKey : null,
+    reactions: Object.fromEntries(Object.entries(note.reactions || {}).filter(
+      ([key, value]) => /^[a-f0-9]{64}$/.test(key) && ["like", "dislike"].includes(value)
+    )),
+    reportedBy: Array.isArray(note.reportedBy) ? note.reportedBy.filter(key => /^[a-f0-9]{64}$/.test(key)) : [],
+    broadcastAt: isStream ? note.broadcastAt || note.updatedAt || timestamp : null,
     createdAt: note.createdAt || timestamp,
     updatedAt: note.updatedAt || timestamp
   };
@@ -74,7 +79,8 @@ class NotesStore {
     try {
       const raw = await fs.readFile(this.filePath, "utf8");
       const parsed = JSON.parse(raw);
-      const notes = Array.isArray(parsed.notes) ? parsed.notes : [];
+      if (!Array.isArray(parsed?.notes)) throw new Error("Invalid notes database; startup cancelled");
+      const notes = parsed.notes;
       this.state = {
         notes: notes.map((note, index) => normalizeNote(note, index))
       };
@@ -95,10 +101,14 @@ class NotesStore {
 
   async persist() {
     const payload = JSON.stringify(this.state, null, 2);
-    this.persistQueue = this.persistQueue.then(() =>
-      fs.writeFile(this.filePath, payload, "utf8")
-    );
-    return this.persistQueue;
+    // Write beside the database so a failed or interrupted write leaves the last snapshot intact.
+    const write = this.persistQueue.then(async () => {
+      const temporary = this.filePath + "." + crypto.randomUUID() + ".tmp";
+      await fs.writeFile(temporary, payload, { flag: "wx", mode: 0o600, flush: true });
+      await fs.rename(temporary, this.filePath);
+    });
+    this.persistQueue = write.catch(() => {});
+    return write;
   }
 
   listNotes(mode) {
@@ -191,6 +201,7 @@ class NotesStore {
     note.audioPath = audioPayload.audioPath || null;
     note.audioMime = audioPayload.audioMime || null;
     note.updatedAt = nowIso();
+    note.broadcastAt = note.updatedAt;
 
     await this.persist();
     return note;
@@ -205,6 +216,7 @@ class NotesStore {
       note.listeners = clampInteger(toSafeNumber(listeners, note.listeners), 0);
     }
     note.updatedAt = nowIso();
+    note.broadcastAt = note.updatedAt;
 
     await this.persist();
     return note;
@@ -224,17 +236,21 @@ class NotesStore {
     return note;
   }
 
-  async applyVote(noteId, voteType) {
+  async changeVote(noteId, identity, voteType) {
     this.ensureReady();
     const note = this.getNoteById(noteId);
     if (!note) return null;
 
-    if (voteType === "like") {
-      note.likes += 1;
-    } else if (voteType === "dislike") {
-      note.downvotes += 1;
+    // Both counters and the per-device vote change in one snapshot.
+    const previous = note.reactions[identity];
+    if (previous === "like") note.likes = Math.max(0, note.likes - 1);
+    if (previous === "dislike") note.downvotes = Math.max(0, note.downvotes - 1);
+    if (voteType) {
+      note.reactions[identity] = voteType;
+      if (voteType === "like") note.likes++;
+      else note.downvotes++;
     } else {
-      throw new Error("Invalid vote type");
+      delete note.reactions[identity];
     }
 
     note.updatedAt = nowIso();
@@ -242,29 +258,12 @@ class NotesStore {
     return note;
   }
 
-  async removeVote(noteId, voteType) {
+  async reportNote(noteId, identity) {
     this.ensureReady();
     const note = this.getNoteById(noteId);
     if (!note) return null;
 
-    if (voteType === "like") {
-      note.likes = Math.max(0, note.likes - 1);
-    } else if (voteType === "dislike") {
-      note.downvotes = Math.max(0, note.downvotes - 1);
-    } else {
-      throw new Error("Invalid vote type");
-    }
-
-    note.updatedAt = nowIso();
-    await this.persist();
-    return note;
-  }
-
-  async reportNote(noteId) {
-    this.ensureReady();
-    const note = this.getNoteById(noteId);
-    if (!note) return null;
-
+    note.reportedBy.push(identity);
     note.reports += 1;
     note.updatedAt = nowIso();
     await this.persist();

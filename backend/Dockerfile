@@ -1,5 +1,5 @@
 # Use a lightweight Node.js image
-FROM node:18-alpine
+FROM node:22-alpine
 
 # Set the working directory inside the container
 WORKDIR /app
@@ -8,22 +8,25 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install dependencies (ci for clean install)
-RUN npm ci --only=production
+RUN npm ci --omit=dev --ignore-scripts
 
 # Copy the rest of the application code
-COPY . .
+COPY src ./src
 
 # Create a directory for persistent data (database and uploads)
-# This will be mounted as a volume in Fly.io
-RUN mkdir -p /data/uploads
+# Mount a persistent volume here for both JSON and audio.
+RUN mkdir -p /data/uploads && chown -R node:node /data
+USER node
+VOLUME /data
 
 # Set environment variables for persistence
 ENV DB_PATH=/data/notes.json
 ENV UPLOADS_DIR=/data/uploads
 ENV PORT=4000
+ENV HOST=0.0.0.0
 
 # Expose the API port
 EXPOSE 4000
 
 # Command to start the application
-CMD ["npm", "start"]
+CMD ["node", "src/index.js"]

@@ -1,16 +1,18 @@
 ﻿const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
-const os = require("node:os");
 const path = require("node:path");
 const { once } = require("node:events");
 
 const { NotesStore } = require("../src/store");
 const { createApp } = require("../src/app");
 const { seedNotes } = require("../src/seed-data");
+const { checkData } = require("../src/check-data");
 
 async function startTestServer(options = {}) {
-  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "audio-geo-notes-"));
+  const root = path.resolve(__dirname, "../../.local/tests");
+  await fs.mkdir(root, { recursive: true });
+  const tempDir = await fs.mkdtemp(path.join(root, "api-"));
   const dbPath = path.join(tempDir, "notes.json");
   const uploadsDir = path.join(tempDir, "uploads");
   await fs.mkdir(uploadsDir, { recursive: true });
@@ -18,8 +20,8 @@ async function startTestServer(options = {}) {
   const store = new NotesStore(dbPath, seedNotes);
   await store.init();
 
-  const app = createApp({ store, uploadsDir, abuseConfig: options.abuseConfig });
-  const server = app.listen(0);
+  const app = createApp({ store, uploadsDir, ...options });
+  const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
 
   const address = server.address();
@@ -28,11 +30,16 @@ async function startTestServer(options = {}) {
 
   return {
     baseUrl,
+    dbPath,
+    uploadsDir,
+    store,
     server,
     cleanup: async () => {
       server.close();
       await once(server, "close");
-      await fs.rm(tempDir, { recursive: true, force: true });
+      if (path.dirname(tempDir) === root && /^api-[a-zA-Z0-9]{6}$/.test(path.basename(tempDir))) {
+        await fs.rm(tempDir, { recursive: true });
+      }
     }
   };
 }
@@ -54,6 +61,22 @@ function buildAudioForm(fields = {}) {
   return form;
 }
 
+test("snapshot check reports missing, empty and unlinked audio without changing any data", async (t) => {
+  const ctx = await startTestServer();
+  t.after(ctx.cleanup);
+  const note = { id:"a", lat:46.8, lng:7.16, audioPath:"/old/uploads/a.mp3" };
+  const notes = [note,{...note,id:"b",audioPath:"C:\\old\\b.mp3"},{...note,id:"c",audioPath:"missing.mp3"},
+    {...note,id:"c",lat:135,streamActive:true,audioPath:null}];
+  const original = JSON.stringify({notes});
+  await fs.writeFile(ctx.dbPath,original);
+  for (const name of ["a","b","spare"]) await fs.writeFile(path.join(ctx.uploadsDir,name+".mp3"),name==="a"?"":"example");
+  const result = await checkData(ctx.dbPath, ctx.uploadsDir);
+  assert.deepEqual(result,{notes:4,files:3,linked:2,missing:1,empty:1,noAudio:1,activeStreams:1,
+    invalidNotes:1,duplicateIds:1,unlinked:1});
+  assert.equal(await fs.readFile(ctx.dbPath,"utf8"),original);
+  assert.deepEqual((await fs.readdir(ctx.uploadsDir)).sort(),["a.mp3","b.mp3","spare.mp3"]);
+});
+
 test("GET /api/health returns service status", async (t) => {
   const ctx = await startTestServer();
   t.after(async () => ctx.cleanup());
@@ -62,6 +85,25 @@ test("GET /api/health returns service status", async (t) => {
   assert.equal(status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.data.status, "up");
+});
+
+test("rejected uploads leave no orphan audio and preserve accepted audio", async (t) => {
+  const ctx = await startTestServer();
+  t.after(ctx.cleanup);
+  const publish = (route, input) => fetch(ctx.baseUrl + route, {
+    method:"POST", headers:{"x-client-id":"test-recorder"}, body:buildAudioForm(input)
+  });
+  const good = { title:"Exemple", lat:46.81, lng:7.16 };
+  assert.equal((await publish("/api/notes", good)).status,201);
+  const keep = await fs.readdir(ctx.uploadsDir);
+  assert.equal(keep.length,1);
+  assert.equal((await publish("/api/notes", {title:"Sans position"})).status,400);
+  assert.equal((await publish("/api/notes", {...good,lat:48})).status,403);
+  assert.equal((await publish("/api/streams/start", {...good,lng:200})).status,400);
+  assert.deepEqual(await fs.readdir(ctx.uploadsDir),keep);
+  assert.equal((await publish("/api/streams/start", good)).status,201);
+  assert.equal((await publish("/api/streams/start", good)).status,409);
+  assert.equal((await fs.readdir(ctx.uploadsDir)).length,2);
 });
 
 test("POST /api/notes accepts multipart audio and returns audioUrl", async (t) => {
@@ -347,4 +389,115 @@ test("write limiter returns 429 after configured threshold", async (t) => {
   );
   assert.equal(third.status, 429);
   assert.equal(third.body.ok, false);
+});
+
+test("GitHub Pages preflights, foreign origin rejection and no private caching", async t => {
+  const origin = "https://nix177.github.io";
+  const ctx = await startTestServer({ allowedOrigins: [origin] });
+  t.after(ctx.cleanup);
+  await require("../src/verify").verify(ctx.baseUrl);
+  const denied = await fetch(ctx.baseUrl + "/api/notes", { headers: { origin: "https://other.example" } });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.headers.has("access-control-allow-origin"), false);
+  const notes = await fetch(ctx.baseUrl + "/api/notes", { headers: { origin } });
+  assert.equal(notes.headers.get("cache-control"), "no-store");
+});
+
+test("public origin and byte-range audio responses behind a proxy", async t => {
+  const publicOrigin = "https://voice.example.org";
+  const ctx = await startTestServer({ publicOrigin });
+  t.after(ctx.cleanup);
+  const { data } = await (await fetch(ctx.baseUrl + "/api/notes", {
+    method: "POST", body: buildAudioForm({ title: "Son", lat: 48, lng: 2 }),
+    headers: { "x-client-id": "from-web", "x-forwarded-proto": "http" }
+  })).json();
+  const url = new URL(data.audioUrl);
+  assert.equal(url.origin, publicOrigin);
+  const chunk = await fetch(ctx.baseUrl + url.pathname, { headers: { range: "bytes=0-3" } });
+  assert.equal(chunk.status, 206);
+  assert.equal(await chunk.text(), "fake");
+  const other = await fetch(ctx.baseUrl + "/api/notes/" + data.id, {
+    method: "DELETE", headers: { "x-client-id": "not-owner" }
+  });
+  assert.equal(other.status, 403);
+});
+
+test("restarting restores reactions without exposing the private identifiers", async t => {
+  const ctx = await startTestServer();
+  t.after(ctx.cleanup);
+  const id = "note_marais_history", endpoint = "/api/notes/" + id;
+  const headers = { "x-client-id": "my-browser", "content-type": "application/json" };
+  const send = (base, route, type) => fetch(base + endpoint + route, {
+    method: type === null ? "DELETE" : "POST", headers, body: type ? JSON.stringify({ type }) : undefined
+  });
+  const baseLikes = ctx.store.getNoteById(id).likes;
+  const concurrent = await Promise.all([send(ctx.baseUrl,"/votes","like"), send(ctx.baseUrl,"/votes","like")]);
+  assert.deepEqual(concurrent.map(r => r.status).sort(), [200,409]);
+  assert.equal((await send(ctx.baseUrl, "/report")).status, 200);
+  const store = new NotesStore(ctx.dbPath);
+  await store.init();
+  const server = createApp({ store, uploadsDir:ctx.uploadsDir }).listen(0,"127.0.0.1");
+  await once(server,"listening");
+  t.after(() => server.close());
+  const base = "http://127.0.0.1:" + server.address().port;
+  const { data } = await (await fetch(base + endpoint, { headers })).json();
+  assert.equal(data.likes, baseLikes + 1);
+  assert.equal(data.clientVote, "like");
+  assert.equal(data.clientReported, true);
+  for (const key of ["creatorKey", "reactions", "reportedBy", "audioPath"]) assert.equal(key in data, false);
+  assert.equal((await send(base, "/report")).status, 409);
+  assert.equal((await send(base, "/votes","like")).status, 409);
+  const removed = await (await send(base,"/votes",null)).json();
+  assert.equal(removed.data.clientVote,null);
+  assert.equal(removed.data.likes,baseLikes);
+  assert.equal((await (await send(base, "/votes", null)).json()).data.likes,baseLikes);
+});
+
+test("an active broadcast is unique and listener activity never renews its lease", async t => {
+  const ctx = await startTestServer();
+  t.after(ctx.cleanup);
+  const start = () => fetch(ctx.baseUrl + "/api/streams/start", {
+    method: "POST", headers: { "x-client-id":"dj", "content-type":"application/json" },
+    body: JSON.stringify({ title:"Radio",lat:48,lng:2 })
+  });
+  const first = await (await start()).json();
+  assert.equal((await start()).status,409);
+  const stream = ctx.store.getNoteById(first.data.id);
+  const stamp = stream.broadcastAt;
+  await ctx.store.incrementPlay(stream.id);
+  assert.equal(stream.broadcastAt,stamp);
+  await ctx.store.stopStream(stream.id);
+  assert.equal((await start()).status,201);
+});
+
+test("invalid database shape stops startup without overwriting the original", async t => {
+  const ctx = await startTestServer();
+  t.after(ctx.cleanup);
+  const fixture = path.join(path.dirname(ctx.dbPath), "unknown.json");
+  await fs.writeFile(fixture, '{"old_format":[]}', {flag:"wx"});
+  await assert.rejects(new NotesStore(fixture).init(), /Invalid notes/);
+  assert.equal(await fs.readFile(fixture, "utf8"), '{"old_format":[]}');
+});
+
+test("only raw HTTPS origins or loopback HTTP are valid deployment targets", () => {
+  const { originFor } = require("../src/origin");
+  assert.equal(originFor("https://voice.example.org/"), "https://voice.example.org");
+  for (const bad of ["http://example.org", "https://example.org/api", "https://u@example.org", "https://example.org?q=1"]) {
+    assert.throws(() => originFor(bad));
+  }
+});
+
+test("GPS speed checks cover both routes without counting a live privacy pin as travel", async t => {
+  const ctx = await startTestServer();
+  t.after(ctx.cleanup);
+  const post = (route, lat, geoSource) => fetch(ctx.baseUrl + route, {
+    method: "POST", headers: { "content-type":"application/json", "x-client-id":"gps-test" },
+    body:JSON.stringify({lat, lng:2, title:"Position",geoSource})
+  });
+  assert.equal((await post("/api/notes",48,"gps")).status,201);
+  assert.equal((await post("/api/notes",50,"pin")).status,400);
+  assert.equal((await post("/api/notes",50,"gps")).status,403);
+  assert.equal((await post("/api/streams/start",50,"gps")).status,403);
+  assert.equal((await post("/api/streams/start",50,"pin")).status,201);
+  assert.equal((await post("/api/notes",48.0001,"gps")).status,201);
 });

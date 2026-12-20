@@ -5,6 +5,12 @@ mobile/node_modules/
 
 # Backend runtime data
 backend/data/notes.json
+backend/data/*.tmp
+backend/uploads/
+.local/
+output/playwright/
+livraison/
+.playwright-cli/
 
 # React Native / Expo artifacts
 mobile/.expo/
@@ -24,3 +30,8 @@ temp_build/
 # Environment variables
 .env
 mobile/.env
+*.p12
+*.mobileprovision
+*.p8
+*.pem
+*.key

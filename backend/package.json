@@ -6,9 +6,12 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
+    "preview": "node src/preview.js",
+    "verify": "node src/verify.js",
+    "check-data": "node src/check-data.js",
     "dev": "node --watch src/index.js",
     "test": "node --test tests/*.test.js",
-    "lint": "node --check src/index.js && node --check src/app.js && node --check src/store.js && node --check src/seed-data.js"
+    "lint": "node --check src/index.js && node --check src/app.js && node --check src/store.js && node --check src/seed-data.js && node --check src/preview.js && node --check src/origin.js && node --check src/verify.js && node --check src/check-data.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

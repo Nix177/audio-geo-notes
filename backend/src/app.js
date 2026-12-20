@@ -27,7 +27,7 @@ function getDistanceInMeters(lat1, lon1, lat2, lon2) {
 function shouldHideNote(note) {
   const ONE_DAY = 24 * 60 * 60 * 1000;
   const noteAgeMs = note.createdAt ? (Date.now() - new Date(note.createdAt).getTime()) : 0;
-  
+
   const negativeWeight = (note.downvotes || 0) + ((note.reports || 0) * 2);
   const positiveWeight = (note.likes || 0);
   const totalWeight = negativeWeight + positiveWeight;
@@ -76,14 +76,18 @@ function toStringOrEmpty(value) {
 
 function buildAudioUrl(req, note) {
   if (!note.audioPath) return null;
-  const filename = path.basename(note.audioPath);
-  return `${req.protocol}://${req.get("host")}/uploads/${encodeURIComponent(filename)}`;
+  const filename = path.win32.basename(note.audioPath);
+  const origin = req.app.locals.publicOrigin || `${req.protocol}://${req.get("host")}`;
+  return `${origin}/uploads/${encodeURIComponent(filename)}`;
 }
 
 function serializeNote(note, req) {
   const safe = { ...note };
   delete safe.audioPath;
   delete safe.creatorKey;
+  delete safe.reactions;
+  delete safe.reportedBy;
+  delete safe.broadcastAt;
   return {
     ...safe,
     audioUrl: buildAudioUrl(req, note),
@@ -110,8 +114,11 @@ function parseNotePayload(body = {}, file = null, options = {}) {
   const geoAccuracy = parseOptionalNumber(body.geoAccuracy);
   const geoCapturedAtRaw = toStringOrEmpty(body.geoCapturedAt);
 
-  const isLive = forceLive ? true : parseBoolean(body.isLive, false);
-  const isStream = forceStream ? true : parseBoolean(body.isStream, false);
+  const isLive = forceLive;
+  const isStream = forceStream;
+  if (!forceStream && body.geoSource === "pin") {
+    return { error: "La position manuelle est réservée au live." };
+  }
 
   if (lat === undefined || lng === undefined) {
     return { error: "lat and lng are required" };
@@ -170,23 +177,31 @@ function createUploader(uploadsDir) {
       callback(null, uploadsDir);
     },
     filename: (_req, file, callback) => {
-      const ext = path.extname(file.originalname || "").toLowerCase() || ".webm";
+      const ext = audioExtensions[file.mimetype.split(";")[0].toLowerCase()];
       callback(null, `${Date.now()}_${crypto.randomUUID()}${ext}`);
     }
   });
 
   return multer({
     storage,
-    limits: { fileSize: 30 * 1024 * 1024 },
+    limits: { fileSize: 30 * 1024 * 1024, files: 1, fields: 32, fieldSize: 8192 },
     fileFilter: (_req, file, callback) => {
-      if (!file.mimetype || !file.mimetype.startsWith("audio/")) {
-        callback(new Error("only audio files are allowed"));
+      if (!Object.hasOwn(audioExtensions, file.mimetype?.split(";")[0].toLowerCase())) {
+        callback(Object.assign(new Error("Format audio non reconnu"), { status: 415 }));
         return;
       }
       callback(null, true);
     }
   });
 }
+
+const audioExtensions = {
+  "audio/webm": ".webm", "audio/ogg": ".ogg", "audio/opus": ".opus",
+  "audio/mp4": ".m4a", "audio/m4a": ".m4a", "audio/x-m4a": ".m4a",
+  "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/aac": ".aac",
+  "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/3gpp": ".3gp",
+  "audio/flac": ".flac", "audio/x-caf": ".caf"
+};
 
 function getClientKey(req) {
   const explicitKey = toStringOrEmpty(req.get("x-client-id"));
@@ -222,33 +237,78 @@ function createWriteLimiter({ windowMs = 60_000, maxWrites = 120 } = {}) {
   };
 }
 
-function createApp({ store, uploadsDir, abuseConfig = {} }) {
+function reactionId(req, note) {
+  return crypto.createHash("sha256").update(note.id + ":" + getClientKey(req)).digest("hex");
+}
+
+function createApp({ store, uploadsDir, abuseConfig = {}, publicOrigin, allowedOrigins }) {
   const app = express();
+  app.locals.publicOrigin = publicOrigin;
+  app.disable("x-powered-by");
   // Behind the local reverse proxy only. It must overwrite the forwarding headers.
   app.set("trust proxy", "loopback");
   const upload = createUploader(uploadsDir);
+  // A multipart file reaches the disk before the form can be validated.
+  // Remove only this request's unaccepted upload, never a pre-existing recording.
+  async function rejectUpload(req, res, status, error) {
+    if (req.file && path.dirname(path.resolve(req.file.path)) === path.resolve(uploadsDir)) {
+      await fs.unlink(req.file.path).catch(err => {
+        if (err.code !== "ENOENT") console.warn("[api] rejected upload cleanup", err.code);
+      });
+    }
+    return res.status(status).json({ ok: false, error });
+  }
   const writeLimiter = createWriteLimiter({
     windowMs: abuseConfig.windowMs,
     maxWrites: abuseConfig.maxWrites
   });
-  const voteRegistry = new Map();
-  const reportRegistry = new Map();
   const lastPostByClient = new Map();
+  function acceptLocation(clientKey, { lat, lng, isStream }, source) {
+    // A privacy pin describes the broadcast, never the publisher's physical travel.
+    if (isStream && source === "pin") return true;
+    const now = Date.now();
+    const previous = lastPostByClient.get(clientKey);
+    if (previous) {
+      const distance = getDistanceInMeters(previous.lat, previous.lng, lat, lng);
+      const seconds = Math.max(0, (now - previous.timestamp) / 1000);
+      if (distance > 200 && distance > seconds * 83) return false;
+    }
+    lastPostByClient.set(clientKey, { lat, lng, timestamp: now });
+    return true;
+  }
   const serializeForClient = (note, req) => {
     const payload = serializeNote(note, req);
     const clientKey = getClientKey(req);
     return {
       ...payload,
-      clientVote: voteRegistry.get(note.id)?.get(clientKey) || null,
-      clientReported: reportRegistry.get(note.id)?.has(clientKey) || false,
+      clientVote: note.reactions[reactionId(req, note)] || null,
+      clientReported: note.reportedBy.includes(reactionId(req, note)),
       canDelete: Boolean(note.creatorKey && note.creatorKey === clientKey)
     };
   };
 
-  app.use(cors());
+  if (allowedOrigins) {
+    app.use((req, res, next) => {
+      const origin = req.get("Origin");
+      if (origin && !allowedOrigins.includes(origin)) {
+        return res.status(403).json({ ok: false, error: "Origin not allowed" });
+      }
+      next();
+    });
+  }
+  app.use(cors({ origin: allowedOrigins || "*", maxAge: 600 }));
   app.use(express.json({ limit: "1mb" }));
-  app.use("/api", writeLimiter);
-  app.use("/uploads", express.static(uploadsDir));
+  app.use("/api", (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  }, writeLimiter);
+  app.use("/uploads", express.static(uploadsDir, {
+    index: false, redirect: false,
+    setHeaders(res) {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+    }
+  }));
 
   app.get("/api/health", (_req, res) => {
     res.json({
@@ -291,28 +351,13 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
         forceStream: false
       });
       if (parsed.error) {
-        return res.status(400).json({ ok: false, error: parsed.error });
+        return rejectUpload(req, res, 400, parsed.error);
       }
 
       const clientKey = getClientKey(req);
-      const lat = parsed.value.lat;
-      const lng = parsed.value.lng;
-      const now = Date.now();
-
-      if (lastPostByClient.has(clientKey)) {
-        const lastPost = lastPostByClient.get(clientKey);
-        const distance = getDistanceInMeters(lastPost.lat, lastPost.lng, lat, lng);
-        const timeDiffSeconds = (now - lastPost.timestamp) / 1000;
-        
-        if (timeDiffSeconds > 0) {
-          const speed = distance / timeDiffSeconds;
-          if (speed > 83 && distance > 200) {
-            return res.status(403).json({ ok: false, error: "Triche détectée: déplacement trop rapide." });
-          }
-        }
+      if (!acceptLocation(clientKey, parsed.value, req.body.geoSource)) {
+        return rejectUpload(req, res, 403, "Déplacement trop rapide. Vérifie ta position.");
       }
-
-      lastPostByClient.set(clientKey, { lat, lng, timestamp: now });
 
       const created = await store.createNote({ ...parsed.value, creatorKey: clientKey });
       return res.status(201).json({ ok: true, data: serializeForClient(created, req) });
@@ -336,28 +381,16 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
         forceStream: true
       });
       if (parsed.error) {
-        return res.status(400).json({ ok: false, error: parsed.error });
+        return rejectUpload(req, res, 400, parsed.error);
       }
 
       const clientKey = getClientKey(req);
-      const lat = parsed.value.lat;
-      const lng = parsed.value.lng;
-      const now = Date.now();
-
-      if (lastPostByClient.has(clientKey)) {
-        const lastPost = lastPostByClient.get(clientKey);
-        const distance = getDistanceInMeters(lastPost.lat, lastPost.lng, lat, lng);
-        const timeDiffSeconds = (now - lastPost.timestamp) / 1000;
-        
-        if (timeDiffSeconds > 0) {
-          const speed = distance / timeDiffSeconds;
-          if (speed > 83 && distance > 200) {
-            return res.status(403).json({ ok: false, error: "Triche détectée: déplacement trop rapide." });
-          }
-        }
+      if (store.listStreams(true).some(stream => stream.creatorKey === clientKey)) {
+        return rejectUpload(req, res, 409, "Un direct est déjà en cours sur cet appareil.");
       }
-
-      lastPostByClient.set(clientKey, { lat, lng, timestamp: now });
+      if (!acceptLocation(clientKey, parsed.value, req.body.geoSource)) {
+        return rejectUpload(req, res, 403, "Déplacement trop rapide. Vérifie ta position.");
+      }
 
       const stream = await store.startStream({ ...parsed.value, creatorKey: clientKey });
       return res.status(201).json({ ok: true, data: serializeForClient(stream, req) });
@@ -382,10 +415,10 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
 
       const existing = store.getNoteById(req.params.id);
       if (!existing || !existing.isStream) {
-        return res.status(404).json({ ok: false, error: "stream not found" });
+        return rejectUpload(req, res, 404, "stream not found");
       }
       if (!existing.streamActive) {
-        return res.status(409).json({ ok: false, error: "stream is not active" });
+        return rejectUpload(req, res, 409, "stream is not active");
       }
 
       const previousPath = existing.audioPath;
@@ -450,9 +483,6 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
         return res.status(404).json({ ok: false, error: "note not found" });
       }
 
-      voteRegistry.delete(removed.id);
-      reportRegistry.delete(removed.id);
-
       if (removed.audioPath && path.dirname(removed.audioPath) === path.resolve(uploadsDir)) {
         await fs.unlink(removed.audioPath).catch(() => {});
       }
@@ -463,10 +493,10 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
     }
   });
 
-  app.post("/api/notes/:id/votes", async (req, res, next) => {
+  async function vote(req, res, next) {
     try {
-      const voteType = req.body?.type;
-      if (voteType !== "like" && voteType !== "dislike") {
+      const voteType = req.method === "DELETE" ? null : req.body?.type;
+      if (req.method === "POST" && voteType !== "like" && voteType !== "dislike") {
         return res.status(400).json({ ok: false, error: "type must be like or dislike" });
       }
 
@@ -475,22 +505,14 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
         return res.status(404).json({ ok: false, error: "note not found" });
       }
 
-      const clientKey = getClientKey(req);
-      const votesForNote = voteRegistry.get(targetNote.id) || new Map();
-      const previousVote = votesForNote.get(clientKey);
+      const identity = reactionId(req, targetNote);
+      const previousVote = targetNote.reactions[identity];
 
       if (previousVote === voteType) {
         return res.status(409).json({ok:false,error:"vote already recorded"});
       }
 
-      if (previousVote) {
-        await store.removeVote(targetNote.id, previousVote);
-      }
-
-      votesForNote.set(clientKey, voteType);
-      voteRegistry.set(targetNote.id, votesForNote);
-
-      let finalNote = await store.applyVote(req.params.id, voteType);
+      let finalNote = await store.changeVote(req.params.id, identity, voteType);
 
       // Auto-stop stream if 15% negative ratio reached
       if (finalNote.isStream && finalNote.streamActive && shouldHideNote(finalNote)) {
@@ -501,7 +523,9 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
     } catch (error) {
       return next(error);
     }
-  });
+  }
+  app.post("/api/notes/:id/votes", vote);
+  app.delete("/api/notes/:id/votes", vote);
 
   app.post("/api/notes/:id/report", async (req, res, next) => {
     try {
@@ -510,19 +534,15 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
         return res.status(404).json({ ok: false, error: "note not found" });
       }
 
-      const clientKey = getClientKey(req);
-      const reportsForNote = reportRegistry.get(note.id) || new Set();
-      if (reportsForNote.has(clientKey)) {
+      const identity = reactionId(req, note);
+      if (note.reportedBy.includes(identity)) {
         return res.status(409).json({
           ok: false,
           error: "report already submitted"
         });
       }
 
-      reportsForNote.add(clientKey);
-      reportRegistry.set(note.id, reportsForNote);
-
-      let reported = await store.reportNote(req.params.id);
+      let reported = await store.reportNote(req.params.id, identity);
 
       // Auto-stop stream if 15% negative ratio reached
       if (reported.isStream && reported.streamActive && shouldHideNote(reported)) {
@@ -569,8 +589,10 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
   });
 
   app.use((error, _req, res, _next) => {
-    console.error("[api:error]", error);
-    res.status(500).json({ ok: false, error: error.message || "internal server error" });
+    const status = error instanceof multer.MulterError ? 413 : error.status || 500;
+    if (status >= 500) console.error("[api:error]", error.code || error.name);
+    res.status(status).json({ ok: false, error: status >= 500 ? "Erreur de stockage ou du serveur."
+      : status === 413 ? "Envoi trop volumineux." : "Requête ou format non accepté." });
   });
 
   return app;
