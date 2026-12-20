@@ -350,6 +350,7 @@ new ResizeObserver(() => {
   document.body.style.setProperty("--player-offset", ($("player").offsetHeight + 18) + "px");
 }).observe($("player"));
 let counted = false, following = false, queued = "", switching = false, lastLive = "";
+let retryAudio, attemptedRetry = false, playRequested = false;
 const busy = new Set();
 function controls(n) {
   $("social").hidden = !!n.demo && !!local;
@@ -385,6 +386,8 @@ $("seek").oninput = () => {
     (Number.isFinite(audio.duration) ? audio.duration : current.duration);
 };
 function resetAudio() {
+  clearTimeout(retryAudio);
+  attemptedRetry = playRequested = false;
   following = switching = false;
   lastLive = queued = "";
   audio.pause();
@@ -395,8 +398,11 @@ function play() {
   const id = current?.id;
   following = !!current?.live;
   if (!current?.url) return;
+  playRequested = true;
   audio.play().catch(e => {
     if (id !== current?.id || e.name === "AbortError") return;
+    if (audio.error && current?.demo) return; // handled by the media error event
+    playRequested = false;
     following = switching = false;
     notify(e.name === "NotAllowedError" ? "Appuie sur lecture pour écouter." : "Lecture impossible pour ce format.");
   });
@@ -442,14 +448,20 @@ function paintTrack(n, initial = false) {
   highlight();
 }
 function togglePlay() {
-  if (audio.paused) play();
-  else { following = false; audio.pause(); }
+  if (audio.error && current?.url && !current.live) {
+    clearTimeout(retryAudio);
+    attemptedRetry = true;
+    $("track-info").textContent = current.description || "";
+    playSource(current.url, true);
+  } else if (audio.paused) play();
+  else { following = playRequested = false; audio.pause(); }
 }
 $("play").onclick = togglePlay;
 audio.ontimeupdate = audio.ondurationchange = timeUI;
 audio.onloadedmetadata = () => { switching = false; timeUI(); };
 audio.onplaying = async () => {
   switching = false;
+  if (current?.demo) $("track-info").textContent = current.description || "";
   updatePlayIcon($("play"), true); highlight();
   if (counted || !current || current.demo || current.private) return;
   counted = true;
@@ -459,11 +471,23 @@ audio.onpause = () => {
   updatePlayIcon($("play"), false); highlight();
   if (audio.paused && !audio.ended && !switching) following = false;
 };
-audio.onended = () => { if (following && queued) playSource(queued, true); };
+audio.onended = () => { playRequested = false; if (following && queued) playSource(queued, true); };
 audio.onerror = () => {
-  if (!current || !audio.hasAttribute("src")) return;
+  if (!current || !audio.hasAttribute("src") || !audio.error) return;
   if (current.live) { lastLive = ""; return; }
-  $("track-info").textContent = "Ce son est indisponible. Vérifie la connexion ou choisis un autre son.";
+  if (current.demo && playRequested && !attemptedRetry && audio.currentTime < .1) {
+    const item = current;
+    attemptedRetry = true;
+    $("track-info").textContent = "Nouvel essai de lecture…";
+    retryAudio = setTimeout(() => {
+      if (item !== current || !playRequested || !audio.error) return;
+      playSource(item.url, true);
+    }, 600);
+    return;
+  }
+  playRequested = false;
+  updatePlayIcon($("play"), false);
+  $("track-info").textContent = "Son indisponible. Appuie sur lecture pour réessayer.";
 };
 let checking = false;
 setInterval(async () => {
@@ -555,7 +579,8 @@ function openLink() {
   const n = allNotes().find(n => n.id === id);
   if (!n) { notify("Ce son est indisponible"); return; }
   if (liveOnly && !n.live) setFilter(false);
-  world.jump(n);
+  if (n.demo) world.showExamples();
+  else world.jump(n);
   if (current?.id !== id) select(id, false);
 }
 window.addEventListener("hashchange", openLink);
