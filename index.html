@@ -111,6 +111,14 @@
                 <span id="composer-record-status">Aucun son enregistré</span>
             </div>
 
+            <div id="local-listen" hidden>
+                <p>Écoute privée · Téléchargez le son pour le garder après avoir quitté la page.</p>
+                <audio controls id="clip-preview" style="display:block;width:100%;margin:8px 0"></audio>
+                <a id="clip-download" style="display:inline-block;padding:12px 0;color:#9ddcff">Télécharger mon enregistrement</a>
+                <button id="pin-private" type="button" class="composer-btn">Épingler dans cet onglet</button>
+                <p>La capsule privée disparaît au rechargement.</p>
+            </div>
+            <p id="network-hint" hidden>Le serveur de publication est indisponible. L’écoute et le téléchargement restent possibles ici.</p>
             <div class="composer-actions">
                 <button id="composer-publish" class="composer-btn primary">Publier capsule</button>
                 <button id="composer-start-live" class="composer-btn live">Démarrer live</button>
@@ -153,6 +161,7 @@
 
                     <!-- Mode Toggle -->
                     <div class="mode-control">
+                        <button class="mode-btn" id="map-focus" aria-pressed="false">Agrandir</button>
                         <button id="mode-toggle" class="mode-btn">
                             <span id="mode-label">📚 Archive</span>
                         </button>

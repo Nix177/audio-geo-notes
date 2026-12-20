@@ -1128,3 +1128,34 @@ footer {
         grid-template-columns: 1fr;
     }
 }
+
+
+.modal-content,.composer-content{max-height:calc(100dvh - 28px);overflow:auto;overscroll-behavior:contain}
+.modal-close,.composer-close,.composer-btn,.mode-btn{min-height:44px;min-width:44px}
+@media(max-width:580px){
+  .container{min-width:0}
+  .modal-content,.composer-content{padding:16px;max-width:calc(100vw - 20px);box-sizing:border-box}
+  .composer-input,.composer-textarea{font-size:16px}
+  .modal-actions,.composer-actions,.modal-controls,.modal-stats,.composer-record-row{flex-wrap:wrap;gap:8px}
+  .modal-header h3,.modal-description{overflow-wrap:anywhere}
+  .modal-header{padding-right:28px}
+  .mockup{max-width:100%;height:clamp(400px,76dvh,670px)}
+  .waveform-container canvas{max-width:100%}
+}
+.mockup.map-focus{position:fixed;inset:0;z-index:1100;width:100%;max-width:none;height:100dvh;border:0;border-radius:0;box-sizing:border-box}
+body:has(.map-focus){overflow:hidden}
+body:has(.map-focus) .modal{z-index:2200}
+.mode-control{display:flex;gap:6px;flex-wrap:wrap}
+
+#map{isolation:isolate;z-index:0}
+.mockup-container:has(.map-focus){perspective:none}
+.mockup.map-focus{transform:none;transition:none}
+.mockup.map-focus::before{display:none}
+@media (hover:none),(max-width:900px){
+  .mockup-container{perspective:none}
+  .mockup,.mockup:hover{transform:none}
+}
+
+.mockup [hidden],#composer-modal [hidden]{display:none!important}
+#pin-private{min-height:44px;width:100%}
+#network-hint,#local-listen p{font-size:14px;line-height:1.45;color:#dce5f6}
