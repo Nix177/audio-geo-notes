@@ -83,6 +83,7 @@ function buildAudioUrl(req, note) {
 function serializeNote(note, req) {
   const safe = { ...note };
   delete safe.audioPath;
+  delete safe.creatorKey;
   return {
     ...safe,
     audioUrl: buildAudioUrl(req, note),
@@ -191,11 +192,6 @@ function getClientKey(req) {
   const explicitKey = toStringOrEmpty(req.get("x-client-id"));
   if (explicitKey) return explicitKey.slice(0, 120);
 
-  const forwardedFor = toStringOrEmpty(req.get("x-forwarded-for"));
-  if (forwardedFor) {
-    return forwardedFor.split(",")[0].trim();
-  }
-
   return req.ip || req.socket?.remoteAddress || "unknown";
 }
 
@@ -228,6 +224,8 @@ function createWriteLimiter({ windowMs = 60_000, maxWrites = 120 } = {}) {
 
 function createApp({ store, uploadsDir, abuseConfig = {} }) {
   const app = express();
+  // Behind the local reverse proxy only. It must overwrite the forwarding headers.
+  app.set("trust proxy", "loopback");
   const upload = createUploader(uploadsDir);
   const writeLimiter = createWriteLimiter({
     windowMs: abuseConfig.windowMs,
@@ -368,7 +366,15 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
     }
   });
 
-  app.post("/api/streams/:id/audio", upload.single("audio"), async (req, res, next) => {
+  function publisher(req,res,next) {
+    const note=store.getNoteById(req.params.id);
+    if(!note?.isStream)return res.status(404).json({ok:false,error:"stream not found"});
+    if(!note.creatorKey || note.creatorKey!==getClientKey(req))return res.status(403).json({ok:false,error:"publisher required"});
+    if(!note.streamActive)return res.status(409).json({ok:false,error:"stream is not active"});
+    next();
+  }
+
+  app.post("/api/streams/:id/audio", publisher, upload.single("audio"), async (req, res, next) => {
     try {
       if (!req.file) {
         return res.status(400).json({ ok: false, error: "audio file is required" });
@@ -402,7 +408,7 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
     }
   });
 
-  app.post("/api/streams/:id/heartbeat", async (req, res, next) => {
+  app.post("/api/streams/:id/heartbeat", publisher, async (req, res, next) => {
     try {
       const listeners = parseOptionalNumber(req.body?.listeners);
       const updated = await store.updateStreamHeartbeat(req.params.id, listeners);
@@ -415,7 +421,7 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
     }
   });
 
-  app.post("/api/streams/:id/stop", async (req, res, next) => {
+  app.post("/api/streams/:id/stop", publisher, async (req, res, next) => {
     try {
       const stopped = await store.stopStream(req.params.id);
       if (!stopped) {
@@ -474,15 +480,7 @@ function createApp({ store, uploadsDir, abuseConfig = {} }) {
       const previousVote = votesForNote.get(clientKey);
 
       if (previousVote === voteType) {
-        await store.removeVote(targetNote.id, previousVote);
-        votesForNote.delete(clientKey);
-        if (votesForNote.size) {
-          voteRegistry.set(targetNote.id, votesForNote);
-        } else {
-          voteRegistry.delete(targetNote.id);
-        }
-        const updated = store.getNoteById(req.params.id) || targetNote;
-        return res.json({ ok: true, data: serializeForClient(updated, req) });
+        return res.status(409).json({ok:false,error:"vote already recorded"});
       }
 
       if (previousVote) {

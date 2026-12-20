@@ -1,11 +1,33 @@
 document.addEventListener("DOMContentLoaded",()=>{
 const hostName=window.location.hostname||"localhost";
-const rawApiBase=window.VOCAL_WALLS_API_BASE||"http://localhost:4000";
-const resolvedApiBase=(rawApiBase.includes("localhost")&&hostName!=="localhost"&&hostName!=="127.0.0.1")?rawApiBase.replace("localhost",hostName):rawApiBase;
 const privateNotes=[];
-const apiCandidates=Array.from(new Set([resolvedApiBase,`http://${hostName}:4000`]))
-  .filter(url=>location.protocol!=="https:" || new URL(url,location.href).protocol==="https:");
-let apiBase=apiCandidates[0];
+let clientId=window.crypto?.randomUUID?.();
+try{
+  if(clientId){
+    clientId=sessionStorage.getItem("vw-session")||clientId;
+    sessionStorage.setItem("vw-session",clientId);
+  }
+}catch{}
+const local=["localhost","127.0.0.1"].includes(hostName);
+const address=window.VOCAL_WALLS_API_BASE || (local ? "http://127.0.0.1:4000" : "");
+const apiCandidates=[];
+if(address) {
+  try{
+    const u=new URL(address);
+    if(u.protocol==="https:" || (local && u.protocol==="http:" && ["localhost","127.0.0.1"].includes(u.hostname))) apiCandidates.push(u.origin);
+  }catch{}
+}
+const apiBase=apiCandidates[0];
+function resolveAudio(note){
+  if(!note.audioUrl)return null;
+  if(String(note.id).startsWith("private_") && note.audioUrl.startsWith("blob:")) return note.audioUrl;
+  if(!apiBase)return null;
+  try{
+    const u=new URL(note.audioUrl,apiBase);
+    if(u.pathname.startsWith("/uploads/")) return apiBase+u.pathname;
+  }catch{}
+  return null;
+}
 const POLL_MS=8000,HB_MS=6000;
 let mode="archive",notes=[],current=null,apiOnline=false,offlineToast=false,onlineToast=false,liveTimer=null;
 let marks=[];
@@ -19,8 +41,27 @@ const live={id:null,mic:null,rec:null,hb:null,q:Promise.resolve()};
 const $=(id)=>document.getElementById(id);
 const toast=(m,t="info")=>{const c=$("toast-container");if(!c)return;const e=document.createElement("div");e.className=`toast ${t}`;e.innerHTML=`<span>${t==="success"?"OK":t==="live"?"LIVE":"INFO"}</span> ${m}`;c.appendChild(e);setTimeout(()=>{e.style.opacity="0";setTimeout(()=>e.remove(),250);},3000);};
 const setApi=(ok,silent=false)=>{apiOnline=ok;$("network-hint").hidden=ok;if(ok){offlineToast=false;if(!onlineToast&&!silent){toast("Backend connecte","success");onlineToast=true;}}else{onlineToast=false;if(!offlineToast&&!silent){toast("Backend indisponible","info");offlineToast=true;}}};
-async function req(path,opt={}){const o={method:opt.method||"GET",headers:{...(opt.headers||{})}};if(opt.body!==undefined){if(opt.body instanceof FormData)o.body=opt.body;else{o.headers["content-type"]="application/json";o.body=JSON.stringify(opt.body);}}let lastErr=null;for(const base of apiCandidates){try{const r=await fetch(`${base}${path}`,o);apiBase=base;const p=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(p.error||`HTTP ${r.status}`);e.status=r.status;throw e;}return p.data;}catch(err){lastErr=err;if(err&&typeof err.status==="number"&&err.status>0)throw err;}}const e=new Error(`Backend indisponible (${apiBase}). Ouvrez ${`http://${hostName}:4000/api/health`}`);e.status=0;e.network=true;e.cause=lastErr;throw e;}
-const nrm=(n)=>({id:n.id||`local_${Date.now()}`,title:n.title||"Note",description:n.description||"",category:n.category||"Communaute",icon:n.icon||"A",type:n.type||"story",author:n.author||"Anonyme",duration:Number.isFinite(+n.duration)?Math.max(5,+n.duration):120,isLive:!!n.isLive,isStream:!!n.isStream,streamActive:!!n.streamActive,lat:Number.isFinite(+n.lat)?+n.lat:null,lng:Number.isFinite(+n.lng)?+n.lng:null,likes:Number.isFinite(+n.likes)?+n.likes:0,downvotes:Number.isFinite(+n.downvotes)?+n.downvotes:0,reports:Number.isFinite(+n.reports)?+n.reports:0,plays:Number.isFinite(+n.plays)?+n.plays:0,listeners:Number.isFinite(+n.listeners)?+n.listeners:0,audioUrl:typeof n.audioUrl==="string"?n.audioUrl:null});
+async function req(path,opt={}){
+  if(!apiBase)throw new Error("Service distant non configuré");
+  const o={method:opt.method||"GET",headers:{...opt.headers},cache:"no-store",redirect:"error"};
+  if(clientId)o.headers["x-client-id"]=clientId;
+  if(opt.body!==undefined){
+    if(opt.body instanceof FormData)o.body=opt.body;
+    else{o.headers["content-type"]="application/json";o.body=JSON.stringify(opt.body);}
+  }
+  const ctrl=new AbortController();
+  const timeout=setTimeout(()=>ctrl.abort(),opt.body instanceof FormData?30000:10000);
+  try{
+    const r=await fetch(apiBase+path,{...o,signal:ctrl.signal});
+    const p=await r.json();
+    if(!r.ok||p.ok!==true) throw Object.assign(new Error(p.error||"Service indisponible"),{status:r.status});
+    return p.data;
+  }catch(error){
+    if(error.status)throw error;
+    throw Object.assign(new Error("Serveur indisponible. Réessaie dans un instant."),{network:true});
+  }finally{clearTimeout(timeout);}
+}
+const nrm=(n)=>({id:n.id||`local_${Date.now()}`,title:n.title||"Note",description:n.description||"",category:n.category||"Communaute",icon:n.icon||"A",type:n.type||"story",author:n.author||"Anonyme",duration:Number.isFinite(+n.duration)?Math.max(5,+n.duration):120,isLive:!!n.isLive,isStream:!!n.isStream,streamActive:!!n.streamActive,lat:Number.isFinite(+n.lat)?+n.lat:null,lng:Number.isFinite(+n.lng)?+n.lng:null,likes:Number.isFinite(+n.likes)?+n.likes:0,downvotes:Number.isFinite(+n.downvotes)?+n.downvotes:0,reports:Number.isFinite(+n.reports)?+n.reports:0,plays:Number.isFinite(+n.plays)?+n.plays:0,listeners:Number.isFinite(+n.listeners)?+n.listeners:0,audioUrl:resolveAudio(n)});
 const upsert=(u)=>{const m=nrm(u);notes=[m,...notes.filter(x=>x.id!==m.id)];return m;};
 const score=(n)=>n.likes-n.downvotes-n.reports*2;
 const status=(n)=>n.reports>=4||score(n)<=-10?{t:"Contenu sous revue",c:"critical"}:n.reports>=2||score(n)<20?{t:"Visibilite reduite",c:"warning"}:{t:"Contenu normal",c:"ok"};
@@ -53,15 +94,27 @@ const modal=$("audio-modal"),mClose=$("modal-close"),mTitle=$("modal-title"),mAu
 const bLike=$("btn-like"),bDis=$("btn-dislike"),bShare=$("btn-share"),bRep=$("btn-report");
 function wave(l){const cv=$("waveform");if(!cv)return;const x=cv.getContext("2d");x.clearRect(0,0,cv.width,cv.height);const c=l?"#ff4757":"#ff6b81";for(let i=0;i<34;i++){const h=Math.random()*35+8,y=(cv.height-h)/2,b=cv.width/34;x.fillStyle=i<12?c:`${c}55`;x.fillRect(i*b+1,y,b-2,h);}}
 function voteUI(){if(!current)return;const v=votes[current.id],r=reports.has(current.id);bLike.textContent=v==="like"?"Like OK":"Like";bDis.textContent=v==="dislike"?"Downvote OK":"Downvote";bLike.classList.toggle("active",v==="like");bDis.classList.toggle("active",v==="dislike");bLike.disabled=!!v;bDis.disabled=!!v;bRep.disabled=r;bRep.textContent=r?"Signale":"Reporter ce contenu";}
-function drawModal(n){mTitle.textContent=n.title;mAuthor.textContent=`Par ${n.author}`;mCat.textContent=n.category;mIcon.textContent=n.icon;mDesc.textContent=n.description||"Aucune description.";mLikes.textContent=String(n.likes);mPlays.textContent=String(n.plays);mTime.textContent=`0:00 / ${ftime(n.duration)}`;mScore.textContent=String(score(n));mDown.textContent=String(n.downvotes);mRep.textContent=String(n.reports);const s=status(n);mStatus.textContent=s.t;mStatus.classList.remove("ok","warning","critical");mStatus.classList.add(s.c);if(n.isLive){mLive.classList.remove("hidden");mLive.textContent=`${n.isStream&&n.streamActive?"LIVE STREAM":"LIVE"} - ${n.listeners} auditeurs`;}else mLive.classList.add("hidden");if(n.audioUrl){if((mAudio.getAttribute("src")||"")!==n.audioUrl){mAudio.setAttribute("src",n.audioUrl);mAudio.load();}mAudio.classList.remove("hidden");mNoAudio.classList.add("hidden");}else{mAudio.pause();mAudio.removeAttribute("src");mAudio.load();mAudio.classList.add("hidden");mNoAudio.classList.remove("hidden");}wave(n.isLive);voteUI();}
+let follow=null,queued=null,loadingAudio=false;
+function setAudio(url,resume){
+  queued=null;loadingAudio=true;
+  mAudio.src=url;mAudio.load();
+  if(resume)mAudio.play().catch(()=>{follow=null;});
+}
+mAudio.addEventListener("loadedmetadata",()=>{loadingAudio=false;});
+mAudio.addEventListener("playing",()=>{loadingAudio=false;if(current?.streamActive)follow=current.id;});
+mAudio.addEventListener("pause",()=>{if(!mAudio.ended&&!loadingAudio)follow=null;});
+mAudio.addEventListener("ended",()=>{if(queued&&follow===current?.id)setAudio(queued,true);});
+function drawModal(n){mTitle.textContent=n.title;mAuthor.textContent=`Par ${n.author}`;mCat.textContent=n.category;mIcon.textContent=n.icon;mDesc.textContent=n.description||"Aucune description.";mLikes.textContent=String(n.likes);mPlays.textContent=String(n.plays);mTime.textContent=`0:00 / ${ftime(n.duration)}`;mScore.textContent=String(score(n));mDown.textContent=String(n.downvotes);mRep.textContent=String(n.reports);const s=status(n);mStatus.textContent=s.t;mStatus.classList.remove("ok","warning","critical");mStatus.classList.add(s.c);if(n.isLive){mLive.classList.remove("hidden");mLive.textContent=n.streamActive?"En direct · léger décalage":"En direct";}else mLive.classList.add("hidden");if(n.audioUrl){if((mAudio.getAttribute("src")||"")!==n.audioUrl){const resume=follow && n.isStream && n.id===follow;
+if(resume && n.streamActive && !mAudio.paused && !mAudio.ended) queued=n.audioUrl;
+else setAudio(n.audioUrl,resume);}mAudio.classList.remove("hidden");mNoAudio.classList.add("hidden");}else{mAudio.pause();mAudio.removeAttribute("src");mAudio.load();mAudio.classList.add("hidden");mNoAudio.classList.remove("hidden");}wave(n.isLive);voteUI();}
 function stopLiveRefresh(){if(liveTimer){clearInterval(liveTimer);liveTimer=null;}}
-function startLiveRefresh(id){stopLiveRefresh();liveTimer=setInterval(async()=>{if(!current||current.id!==id)return;try{const u=upsert(await req(`/api/notes/${id}`));if(current&&current.id===u.id){current=u;drawModal(u);}refresh();}catch(_e){}},5000);}
-async function openModal(n){current=n;drawModal(n);modal.classList.remove("hidden");
+function startLiveRefresh(id){stopLiveRefresh();let fetching=false;liveTimer=setInterval(async()=>{if(!current||current.id!==id||fetching)return;fetching=true;try{const u=upsert(await req(`/api/notes/${id}`));if(current&&current.id===u.id){current=u;drawModal(u);if(!u.streamActive)stopLiveRefresh();}refresh();}catch(_e){}finally{fetching=false;}},1250);}
+async function openModal(n){stopLiveRefresh();follow=queued=null;current=n;drawModal(n);modal.classList.remove("hidden");
 const local=n.id.toString().startsWith("private_");
 for(const button of [bLike,bDis,bShare,bRep])button.disabled=local;
 if(local)return;
-try{const p=upsert(await req(`/api/notes/${n.id}/play`,{method:"POST"}));current=p;drawModal(p);refresh();}catch(_e){}if(n.isLive&&n.streamActive)startLiveRefresh(n.id);}
-function closeModal(){stopLiveRefresh();modal.classList.add("hidden");mAudio.pause();current=null;}
+try{const p=upsert(await req(`/api/notes/${n.id}/play`,{method:"POST"}));if(current?.id!==n.id)return;current=p;drawModal(p);refresh();}catch(_e){}if(current?.id===n.id&&n.isLive&&n.streamActive)startLiveRefresh(n.id);}
+function closeModal(){follow=queued=null;stopLiveRefresh();modal.classList.add("hidden");mAudio.pause();current=null;}
 if(mClose)mClose.addEventListener("click",closeModal);
 if(modal)modal.addEventListener("click",(e)=>{if(e.target===modal)closeModal();});
 async function doVote(type){if(!current)return;if(votes[current.id]){toast("Vote deja enregistre","info");return;}votes[current.id]=type;if(type==="like")current.likes+=1;else current.downvotes+=1;drawModal(current);refresh();try{current=upsert(await req(`/api/notes/${current.id}/votes`,{method:"POST",body:{type}}));drawModal(current);refresh();}catch(_e){toast("Vote local conserve","info");}}
@@ -89,6 +142,8 @@ function listenLocally(){
   download.download="capsule-"+Date.now()+"."+ext(clip.blob.type);
 }
 const cHide=()=>{
+  live.cancel=true;
+  if(live.id)void stopLive();
   if(clip.on) void stopRec();
   preview.pause();
   cModal.classList.add("hidden");
@@ -114,7 +169,7 @@ if(cGeoPin)cGeoPin.addEventListener("click",()=>{geoMode="pin";geoModeUI();if(!p
 if(cUse)cUse.addEventListener("click",()=>{if(geoMode==="pin"){const c=map.getCenter();setPin(c.lat,c.lng,true);toast("Pin place au centre","success");return;}void captureGps({setView:true}).then(()=>{toast("Position GPS mise a jour","success");}).catch((err)=>{toast(geoMsg(err),"info");});});
 
 async function prepareComposerPosition(){if(geoMode==="pin"){if(!pinChosen){const c=map.getCenter();setPin(c.lat,c.lng,false);}return true;}try{await captureGps({setView:false});return true;}catch(err){toast(geoMsg(err),"info");return false;}}
-function buildPayload(liveMode){const t=cTitle.value.trim(),d=cDesc.value.trim(),a=cAuthor.value.trim()||"Web User";if(!t)return{error:"Titre obligatoire"};if(!Number.isFinite(+composerPos.lat)||!Number.isFinite(+composerPos.lng))return{error:"Position invalide"};const payload={title:t,description:d,author:a,category:liveMode?"Live":"Communaute",icon:liveMode?"LIVE":"AUDIO",type:liveMode?"live":"story",duration:liveMode?180:120,isLive:liveMode,lat:composerPos.lat,lng:composerPos.lng,listeners:liveMode?1:0,geoSource:geoMode};if(geoMode==="gps"){if(!geo.capturedAt)return{error:"Position GPS requise"};payload.geoAccuracy=geo.accuracy??-1;payload.geoCapturedAt=new Date(geo.capturedAt).toISOString();}return{value:payload};}
+function buildPayload(liveMode){const t=cTitle.value.trim(),d=cDesc.value.trim(),a=cAuthor.value.trim()||"Web User";if(!t)return{error:"Titre obligatoire"};if(!Number.isFinite(+composerPos.lat)||!Number.isFinite(+composerPos.lng))return{error:"Position invalide"};const payload={title:t,description:d,author:a,category:liveMode?"Live":"Communaute",icon:liveMode?"LIVE":"AUDIO",type:liveMode?"live":"story",duration:liveMode?180:120,isLive:liveMode,lat:composerPos.lat,lng:composerPos.lng,listeners:0,geoSource:geoMode};if(geoMode==="gps"){if(!geo.capturedAt)return{error:"Position GPS requise"};payload.geoAccuracy=geo.accuracy??-1;payload.geoCapturedAt=new Date(geo.capturedAt).toISOString();}return{value:payload};}
 function ext(m){if(!m)return"webm";if(m.includes("ogg"))return"ogg";if(m.includes("mp4")||m.includes("m4a"))return"m4a";if(m.includes("mpeg"))return"mp3";return"webm";}
 function form(payload,blob=null,name="clip"){const f=new FormData();Object.entries(payload).forEach(([k,v])=>f.append(k,String(v)));if(blob)f.append("audio",blob,`${name}-${Date.now()}.${ext(blob.type||clip.mime)}`);return f;}
 async function publish(){if(!(await prepareComposerPosition()))return;const p=buildPayload(false);if(p.error){toast(p.error,"info");return;}if(!clip.blob){toast("Enregistrez un son avant publication","info");return;}try{const u=upsert(await req("/api/notes",{method:"POST",body:form(p.value,clip.blob,"note")}));refresh();clearClip();cTitle.value="";cDesc.value="";cHide();toast("Capsule publiee","success");await openModal(u);setApi(true,true);}catch(e){toast(e.message||"Publication impossible","info");if(e&&e.network)setApi(false,false);else setApi(true,true);}}
@@ -130,10 +185,85 @@ $("pin-private").addEventListener("click",()=>{
 });
 if(cPub)cPub.addEventListener("click",()=>void publish());
 async function sendChunk(id,blob){if(!blob||blob.size===0)return;const f=new FormData();f.append("audio",blob,`stream-${Date.now()}.${ext(blob.type)}`);const u=upsert(await req(`/api/streams/${id}/audio`,{method:"POST",body:f}));refresh();if(current&&current.id===u.id){current=u;drawModal(u);}}
-async function beginCapture(id){if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined"){toast("Stream non supporte","info");return;}live.mic=await navigator.mediaDevices.getUserMedia({audio:true});const m=pickMime();live.rec=m?new MediaRecorder(live.mic,{mimeType:m}):new MediaRecorder(live.mic);live.rec.ondataavailable=(e)=>{if(!e.data||e.data.size===0)return;live.q=live.q.then(()=>sendChunk(id,e.data)).catch(()=>toast("Chunk live non envoye","info"));};live.rec.start(5000);live.hb=setInterval(()=>{const lis=Math.max(1,Math.round(Math.random()*20));void req(`/api/streams/${id}/heartbeat`,{method:"POST",body:{listeners:lis}}).then((u)=>{upsert(u);refresh();}).catch(()=>{});},HB_MS);}
-function liveUI(){const on=!!live.id;cStart.disabled=on;cStop.disabled=!on;cPub.disabled=on;cRec.disabled=on;cUse.disabled=on;if(cGeoGps)cGeoGps.disabled=on;if(cGeoPin)cGeoPin.disabled=on;if(on)cRecStatus.textContent=`Live actif (${live.id.slice(0,12)})`;else if(!clip.on)recUI();}
-async function startLive(){if(!(await prepareComposerPosition()))return;const p=buildPayload(true);if(p.error){toast(p.error,"info");return;}if(live.id){toast("Un live est deja actif","info");return;}try{const s=upsert(await req("/api/streams/start",{method:"POST",body:form(p.value,clip.blob,"stream-start")}));live.id=s.id;live.q=Promise.resolve();liveUI();refresh();clearClip();toast("Stream demarre","live");await beginCapture(s.id);}catch(e){toast(e.message||"Demarrage live impossible","info");if(e&&e.network)setApi(false,false);else setApi(true,true);await stopLive(true);}}
-async function stopLive(silent=false){const id=live.id;if(!id)return;if(live.hb){clearInterval(live.hb);live.hb=null;}if(live.rec&&live.rec.state!=="inactive")live.rec.stop();if(live.mic)live.mic.getTracks().forEach((t)=>t.stop());live.rec=null;live.mic=null;try{await live.q.catch(()=>{});const s=upsert(await req(`/api/streams/${id}/stop`,{method:"POST"}));refresh();if(current&&current.id===s.id){current=s;drawModal(s);}if(!silent)toast("Stream termine","info");setApi(true,true);}catch(_e){if(!silent)toast("Arret stream incomplet","info");}finally{live.id=null;liveUI();void load(true);}}
+// Each short recording includes its own container header, including the final segment.
+function recordSegment(id){
+  const mime=pickMime();
+  const rec=live.rec=new MediaRecorder(live.mic,mime?{mimeType:mime}:{});
+  const parts=[];
+  rec.ondataavailable=e=>{if(e.data?.size)parts.push(e.data);};
+  rec.onerror=()=>{toast("Enregistrement interrompu","info");void stopLive();};
+  live.finished=new Promise(resolve=>{
+    rec.onstop=()=>{
+      clearTimeout(live.timer);
+      if(parts.length){
+        const blob=new Blob(parts,{type:rec.mimeType||parts[0].type});
+        if(live.pending<3){
+          live.pending++;
+          live.q=live.q.then(()=>sendChunk(id,blob)).catch(()=>{
+            toast("Un segment du direct n’a pas pu être envoyé","info");
+          }).finally(()=>live.pending--);
+        }else toast("Réseau trop lent pour le direct","info");
+      }
+      resolve();
+      if(!live.stopping && live.id===id){
+        try{recordSegment(id);}catch{void stopLive();}
+      }
+    };
+  });
+  try{rec.start();}catch(e){live.finished=null;throw e;}
+  live.timer=setTimeout(()=>{if(rec.state==="recording")rec.stop();},5000);
+}
+function liveUI(){
+  const on=!!live.id,busy=on||live.starting||live.stopping;
+  cStart.disabled=!!busy;cStop.disabled=!on||!!live.stopping;
+  for(const el of [cPub,cRec,cUse,cGeoGps,cGeoPin])if(el)el.disabled=!!busy;
+  if(busy)cRecStatus.textContent=live.stopping?"Fin du direct…":on?"Micro actif · diffusion publique":"Connexion au micro…";
+  else recUI();
+}
+function releaseMic(){
+  live.mic?.getTracks().forEach(track=>track.stop());
+  live.mic=null;
+}
+async function startLive(){
+  if(live.id||live.starting||live.stopping)return;
+  if(clip.on||clip.pending||clip.blob){toast("Épingle la capsule en privé ou publie-la avant le direct.","info");return;}
+  if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==="undefined"){toast("Direct indisponible sur ce navigateur","info");return;}
+  live.starting=true;live.cancel=false;liveUI();
+  try{
+    if(!(await prepareComposerPosition())||live.cancel)return;
+    const p=buildPayload(true);
+    if(p.error){toast(p.error,"info");return;}
+    live.mic=await navigator.mediaDevices.getUserMedia({audio:true});
+    if(live.cancel)return;
+    const stream=upsert(await req("/api/streams/start",{method:"POST",body:form(p.value)}));
+    live.id=stream.id;live.q=Promise.resolve();live.pending=0;
+    if(live.cancel){await stopLive(true);return;}
+    recordSegment(stream.id);
+    live.mic.getAudioTracks()[0].onended=()=>void stopLive();
+    live.hb=setInterval(()=>void req("/api/streams/"+stream.id+"/heartbeat",{method:"POST",body:{}}).then(u=>{
+      if(!u.streamActive)void stopLive(true);
+    }).catch(()=>{}),HB_MS);
+    mode="live";modeUI();refresh();toast("Direct démarré","live");
+  }catch(e){
+    toast(e.name==="NotAllowedError"?"Micro refusé. Aucun direct lancé.":e.message,"info");
+    if(live.id)await stopLive(true);
+  }finally{live.starting=false;if(!live.id)releaseMic();liveUI();}
+}
+async function stopLive(silent=false){
+  const id=live.id;
+  if(!id||live.stopping)return;
+  live.stopping=true;liveUI();
+  clearTimeout(live.timer);clearInterval(live.hb);
+  if(live.rec?.state==="recording")live.rec.stop();
+  releaseMic();
+  try{
+    await live.finished;await live.q;
+    const stopped=upsert(await req("/api/streams/"+id+"/stop",{method:"POST"}));
+    if(current?.id===id){current=stopped;drawModal(stopped);}
+    if(!silent)toast("Direct terminé","info");
+  }catch{if(!silent)toast("Arrêt non confirmé par le serveur","info");}
+  finally{live.id=live.rec=live.finished=null;live.stopping=false;liveUI();void load(true);}
+}
 if(cStart)cStart.addEventListener("click",()=>void startLive());
 if(cStop)cStop.addEventListener("click",()=>void stopLive(false));
 

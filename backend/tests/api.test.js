@@ -147,6 +147,13 @@ test("stream lifecycle: start, upload chunks, heartbeat, stop", async (t) => {
   assert.equal(started.body.data.streamActive, true);
 
   const streamId = started.body.data.id;
+  assert.equal("creatorKey" in started.body.data, false);
+  for(const action of ["stop","audio","heartbeat"]){
+    const denied=await fetch(ctx.baseUrl+"/api/streams/"+streamId+"/"+action,{
+      method:"POST",headers:{"x-client-id":"another-device"}
+    });
+    assert.equal(denied.status,403);
+  }
 
   const chunkForm = buildAudioForm();
   const chunkResponse = await fetch(`${ctx.baseUrl}/api/streams/${streamId}/audio`, {
@@ -156,6 +163,11 @@ test("stream lifecycle: start, upload chunks, heartbeat, stop", async (t) => {
   const chunkUpdated = await jsonResponse(chunkResponse);
   assert.equal(chunkUpdated.status, 200);
   assert.ok(chunkUpdated.body.data.audioUrl);
+  const proxied=await jsonResponse(await fetch(ctx.baseUrl+"/api/notes/"+streamId,{
+    headers:{"x-forwarded-proto":"https",origin:"https://nix177.github.io"}
+  }));
+  assert.match(proxied.body.data.audioUrl,/^https:\/\//);
+  assert.equal("creatorKey" in proxied.body.data,false);
 
   const heartbeatResponse = await fetch(`${ctx.baseUrl}/api/streams/${streamId}/heartbeat`, {
     method: "POST",

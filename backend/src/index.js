@@ -22,6 +22,16 @@ async function startServer() {
     console.log(`[api] uploads: ${uploadsDir}`);
   });
 
+  // A page closed by the OS cannot always finish its last POST.
+  const cleanup=setInterval(async()=>{
+    try{
+      for(const stream of store.listStreams(true)){
+        if(Date.now()-Date.parse(stream.updatedAt)>90000) await store.stopStream(stream.id);
+      }
+    }catch(error){console.warn("[api] stream cleanup failed",error.message);}
+  },30000);
+  cleanup.unref();
+  server.once("close",()=>clearInterval(cleanup));
   return { app, server, store };
 }
 

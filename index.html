@@ -121,8 +121,8 @@
             <p id="network-hint" hidden>Le serveur de publication est indisponible. L’écoute et le téléchargement restent possibles ici.</p>
             <div class="composer-actions">
                 <button id="composer-publish" class="composer-btn primary">Publier capsule</button>
-                <button id="composer-start-live" class="composer-btn live">Démarrer live</button>
-                <button id="composer-stop-live" class="composer-btn stop" disabled>Stop live</button>
+                <button id="composer-start-live" class="composer-btn live">Diffuser en public</button>
+                <button id="composer-stop-live" class="composer-btn stop" disabled>Arrêter le direct</button>
             </div>
         </div>
     </div>
@@ -289,9 +289,10 @@
 
     <!-- App Logic -->
     <script>
-        window.VOCAL_WALLS_API_BASE = "http://31.97.77.6:4000";
+        // Origine de production à renseigner après validation du certificat et de /api/health.
+        window.VOCAL_WALLS_API_BASE = "";
     </script>
-    <script src="js/app.js"></script>
+    <script src="js/app.js?v=live3"></script>
 </body>
 
 </html>
