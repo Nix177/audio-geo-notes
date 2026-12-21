@@ -30,9 +30,9 @@ L'application repose sur un modèle **Client-Serveur** classique :
 
 ### 📂 Mobile (`/mobile`)
 *   **`App.js`** : Le fichier principal (monolithique). Il contient toute la logique : calcul GPS, enregistrement audio, interface de la carte (Google Maps), et appels API.
-*   **`app.json`** : Configuration Expo (nom de l'app, icônes, permissions Android/iOS, API Keys Google Maps).
+*   **`app.json` et `app.config.js`** définissent la configuration Expo. Définir `GOOGLE_MAPS_ANDROID_API_KEY` dans l’environnement de compilation Android. Restreindre la clé dans Google Cloud au SDK Maps pour Android, au nom du paquet et aux empreintes des certificats autorisés.
 *   **`eas.json`** : Configuration des builds (profiles "preview" et "production").
-*   **`keystore_new.jks`** : La clé de signature sécurisée pour le Google Play Store.
+*   Conserver les clés de signature et leurs mots de passe dans les coffres de compilation et les sauvegardes sécurisées de l’équipe. Ne jamais les verser dans le dépôt.
 
 ### 📂 Web (Racine)
 *   **`index.html`** : L'interface web de la carte.

@@ -18,33 +18,24 @@ workflows:
       - name: Expo Prebuild
         script: npx expo prebuild --platform ios
 
-      - name: Debug - Check env vars
+      - name: Install signing files
         script: |
-          echo "Checking CM_CERTIFICATE length: ${#CM_CERTIFICATE}"
-          echo "Checking CM_PROVISIONING_PROFILE length: ${#CM_PROVISIONING_PROFILE}"
-          echo "Checking CM_CERTIFICATE_PASSWORD set: $([ -n "$CM_CERTIFICATE_PASSWORD" ] && echo YES || echo NO)"
-
-      - name: Initialize Keychain
-        script: |
+          set -euo pipefail
+          umask 077
+          : "${CM_CERTIFICATE:?Missing signing certificate}"
+          : "${CM_PROVISIONING_PROFILE:?Missing provisioning profile}"
+          : "${CM_CERTIFICATE_PASSWORD?Missing certificate password}"
           keychain initialize
-          # If CM_CERTIFICATE is set, manually write it to the expected location
-          if [ -n "$CM_CERTIFICATE" ]; then
-            echo "Certificate found in env var, writing to disk..."
-            mkdir -p ~/Library/MobileDevice/Certificates
-            echo "$CM_CERTIFICATE" | base64 --decode > ~/Library/MobileDevice/Certificates/dist.p12
-            echo "Certificate written successfully"
-          else
-            echo "WARNING: CM_CERTIFICATE is empty or not set!"
-          fi
-          # If CM_PROVISIONING_PROFILE is set, write it too
-          if [ -n "$CM_PROVISIONING_PROFILE" ]; then
-            echo "Provisioning profile found, writing to disk..."
-            mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-            PROFILE_UUID=$(echo "$CM_PROVISIONING_PROFILE" | base64 --decode | grep -aA1 UUID | grep -o '[-a-zA-Z0-9]\{36\}')
-            echo "$CM_PROVISIONING_PROFILE" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/${PROFILE_UUID}.mobileprovision
-            echo "Provisioning profile written: ${PROFILE_UUID}"
-          fi
-          keychain add-certificates --certificate-password="$CM_CERTIFICATE_PASSWORD"
+          tempdir="$(mktemp -d)"
+          trap 'rm -f "$tempdir/dist.p12" "$tempdir/profile.mobileprovision" && rmdir "$tempdir"' EXIT
+          printf '%s' "$CM_CERTIFICATE" | base64 -D > "$tempdir/dist.p12"
+          printf '%s' "$CM_PROVISIONING_PROFILE" | base64 -D > "$tempdir/profile.mobileprovision"
+          profile_uuid="$(security cms -D -i "$tempdir/profile.mobileprovision" | plutil -extract UUID raw -)"
+          [[ "$profile_uuid" =~ ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$ ]] || exit 1
+          profiles="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$profiles"
+          install -m 600 "$tempdir/profile.mobileprovision" "$profiles/$profile_uuid.mobileprovision"
+          keychain add-certificates --certificate "$tempdir/dist.p12" --certificate-password "$CM_CERTIFICATE_PASSWORD"
 
       - name: Set up code signing
         script: xcode-project use-profiles
@@ -67,12 +58,6 @@ workflows:
         key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
         issuer_id: $APP_STORE_CONNECT_ISSUER_ID
         submit_to_testflight: true
-      email:
-        recipients:
-          - nicolas@example.com
-        notify:
-          success: true
-          failure: true
 
   android-workflow:
     working_directory: mobile
@@ -95,10 +80,3 @@ workflows:
           ./gradlew bundleRelease
     artifacts:
       - android/app/build/outputs/bundle/release/*.aab
-    publishing:
-      email:
-        recipients:
-          - nicolas@example.com
-        notify:
-          success: true
-          failure: true
